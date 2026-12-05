@@ -1,0 +1,177 @@
+import json
+import re
+import sys
+import unicodedata
+from pathlib import Path
+
+from x_paper_radar.ids import canonical_arxiv_id, is_valid_arxiv_id
+from x_paper_radar.paths import paper_dir, read_json
+
+WARNING_BLOCK = (
+    "> **WARNING:** Verification failed. Quotes in this draft did not all match the paper. "
+    "Rendered because --allow-fail was set."
+)
+
+
+def slugify(title: str, arxiv_id: str) -> str:
+    decomposed = unicodedata.normalize("NFKD", title)
+    ascii_text = decomposed.encode("ascii", "ignore").decode("ascii")
+    slug = re.sub(r"[^A-Za-z0-9]+", "-", ascii_text).strip("-").lower()
+    slug = slug[:80].strip("-")
+    if slug:
+        return slug
+    fallback = re.sub(r"[^A-Za-z0-9]+", "-", arxiv_id).strip("-").lower()
+    return fallback or "paper"
+
+
+def render_markdown(
+    paper: dict,
+    draft: dict,
+    verify: dict,
+    *,
+    allow_fail: bool,
+) -> str:
+    title = str(paper.get("title") or paper.get("id") or "")
+    summary = str(draft.get("tldr") or "")
+    date = str(paper.get("date") or "")
+    source_paper = str(paper.get("url") or "")
+    source_post = str(draft.get("post_url") or "")
+    lines = [
+        "---",
+        f"title: {json.dumps(title, ensure_ascii=False)}",
+        f"summary: {json.dumps(summary, ensure_ascii=False)}",
+        f"date: {json.dumps(date, ensure_ascii=False)}",
+        "draft: true",
+        f"source_paper: {json.dumps(source_paper, ensure_ascii=False)}",
+        f"source_post: {json.dumps(source_post, ensure_ascii=False)}",
+        "---",
+        "",
+    ]
+    if allow_fail and _has_fail(verify):
+        lines.append(WARNING_BLOCK)
+        lines.append("")
+    for note in draft.get("truncation_notes") or []:
+        lines.append(f"> Note: {note}")
+        lines.append("")
+    lines.append(f"# {title}")
+    lines.append("")
+    lines.extend(_section("한 줄 요약", summary))
+    lines.extend(_section("핵심 질문", str(draft.get("question") or "")))
+    lines.extend(_section("방법", str(draft.get("method") or "")))
+    lines.append("## 결과")
+    lines.append("")
+    lines.extend(_quote_blocks(draft.get("results") or [], "claim"))
+    lines.append("## 한계")
+    lines.append("")
+    lines.extend(_quote_blocks(draft.get("limitations") or [], "text"))
+    lines.extend(_post_section(draft.get("post_check") or {}))
+    lines.extend(_verify_section(verify))
+    return "\n".join(lines).rstrip() + "\n"
+
+
+def run_render(arxiv_id: str, out: str, allow_fail: bool = False) -> int:
+    if not is_valid_arxiv_id(arxiv_id):
+        print(f"invalid arxiv id: {arxiv_id!r}", file=sys.stderr)
+        return 1
+    arxiv_id = canonical_arxiv_id(arxiv_id)
+    folder = paper_dir(arxiv_id)
+    paper_path = folder / "paper.json"
+    draft_path = folder / "draft.json"
+    verify_path = folder / "verify.json"
+    for path in (paper_path, draft_path, verify_path):
+        if not path.is_file():
+            print(f"missing {path}", file=sys.stderr)
+            return 1
+    paper = read_json(paper_path)
+    draft = read_json(draft_path)
+    verify = read_json(verify_path)
+    if _has_fail(verify) and not allow_fail:
+        print("render refused: verification has FAIL", file=sys.stderr)
+        return 1
+    text = render_markdown(paper, draft, verify, allow_fail=allow_fail and _has_fail(verify))
+    slug = slugify(str(paper.get("title") or ""), arxiv_id)
+    dest = Path(out) / slug
+    dest.mkdir(parents=True, exist_ok=True)
+    index = dest / "index.md"
+    index.write_text(text, encoding="utf-8")
+    print(index)
+    return 0
+
+
+def _has_fail(verify: dict) -> bool:
+    checks = verify.get("checks")
+    if isinstance(checks, list) and any(item.get("status") != "PASS" for item in checks if isinstance(item, dict)):
+        return True
+    return verify.get("passed") is not True
+
+
+def _section(heading: str, body: str) -> list[str]:
+    text = body.strip() or "없음"
+    return [f"## {heading}", "", text, ""]
+
+
+def _quote_blocks(items: object, text_key: str) -> list[str]:
+    if not isinstance(items, list) or not items:
+        return ["없음", ""]
+    lines: list[str] = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        lines.append(str(item.get(text_key) or "").strip() or "없음")
+        lines.append("")
+        quote = str(item.get("quote") or "").strip()
+        if quote:
+            for quote_line in quote.splitlines() or [quote]:
+                lines.append(f"> {quote_line}")
+            lines.append("")
+        lines.append(f"절 {item.get('section', '')}")
+        lines.append("")
+    return lines
+
+
+def _post_section(post: object) -> list[str]:
+    if not isinstance(post, dict):
+        post = {}
+    lines = [
+        "## X 글 주장 vs 논문",
+        "",
+        f"- 주장: {post.get('post_claim', '')}",
+        f"- 판정: {post.get('verdict', '')}",
+        f"- 설명: {post.get('explanation', '')}",
+        f"- 인용 (절 {post.get('section', '')}): {post.get('quote', '')}",
+        "",
+    ]
+    return lines
+
+
+def _verify_section(verify: dict) -> list[str]:
+    lines = [
+        "## 검증 결과",
+        "",
+        "| 항목 | 절 | 결과 | 유사도 | 판정 근거 |",
+        "| --- | --- | --- | --- | --- |",
+    ]
+    checks = verify.get("checks") if isinstance(verify.get("checks"), list) else []
+    if not checks:
+        lines.append("| - | - | - | - | - |")
+    for check in checks:
+        if not isinstance(check, dict):
+            continue
+        ratio = check.get("ratio")
+        ratio_text = "-" if ratio is None else f"{float(ratio):.3f}"
+        item = f"{check.get('kind', '')} {check.get('index', '')}".strip()
+        lines.append(
+            "| {item} | {section} | {status} | {ratio} | {reason} |".format(
+                item=_cell(item),
+                section=_cell(check.get("section", "")),
+                status=_cell(check.get("status", "")),
+                ratio=_cell(ratio_text),
+                reason=_cell(check.get("reason", "")),
+            )
+        )
+    lines.append("")
+    return lines
+
+
+def _cell(value: object) -> str:
+    return str(value).replace("|", "\\|").replace("\n", " ")

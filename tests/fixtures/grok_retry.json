@@ -1,0 +1,10 @@
+{
+  "responses": [
+    "NOT JSON AT ALL",
+    {
+      "type": "result",
+      "result": "{\"ok\": true}",
+      "total_cost_usd": 0.25
+    }
+  ]
+}

@@ -1,0 +1,5 @@
+{
+  "type": "result",
+  "result": "{\"tldr\": \"예시\", \"question\": \"질문\", \"method\": \"방법\", \"results\": [{\"claim\": \"주장\", \"quote\": \"Widgets are useful.\", \"section\": \"1\"}], \"limitations\": [{\"text\": \"한계\", \"quote\": \"We train a model.\", \"section\": \"2\"}], \"post_check\": {\"post_claim\": \"We solved agents.\", \"verdict\": \"overstated\", \"explanation\": \"논문은 그 문장을 말하지 않습니다.\", \"quote\": \"Widgets are useful.\", \"section\": \"1\"}}",
+  "total_cost_usd": 0.02
+}

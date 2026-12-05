@@ -1,0 +1,94 @@
+from x_paper_radar.paths import paper_dir, write_json
+from x_paper_radar.render_cmd import run_render
+from x_paper_radar.verify_cmd import run_verify
+
+from tests.support import RootCase
+
+
+def _write_pair(quote: str) -> None:
+    folder = paper_dir("2401.00001")
+    write_json(
+        folder / "paper.json",
+        {
+            "id": "2401.00001",
+            "title": "Widget Models",
+            "authors": ["Ada Lovelace"],
+            "date": "2024-01-15",
+            "url": "https://arxiv.org/abs/2401.00001",
+            "fulltext_available": True,
+            "sections": [
+                {"number": "1", "heading": "Introduction", "text": "Widgets are useful."},
+            ],
+        },
+    )
+    write_json(
+        folder / "draft.json",
+        {
+            "arxiv_id": "2401.00001",
+            "lang": "ko",
+            "post_url": "https://x.com/ada/status/1",
+            "truncation_notes": [],
+            "tldr": "위젯을 다룹니다.",
+            "question": "위젯은 유용한가?",
+            "method": "모델을 학습합니다.",
+            "results": [{"claim": "유용합니다.", "quote": quote, "section": "1"}],
+            "limitations": [{"text": "범위가 좁습니다.", "quote": "Widgets are useful.", "section": "1"}],
+            "post_check": {
+                "post_claim": "We solved agents.",
+                "verdict": "overstated",
+                "explanation": "그 범위의 주장은 없습니다.",
+                "quote": "Widgets are useful.",
+                "section": "1",
+            },
+        },
+    )
+
+
+class RenderTests(RootCase):
+    def test_render_refuses_when_verify_has_fail(self) -> None:
+        _write_pair("banana boats sail at dawn")
+        self.assertEqual(run_verify("2401.00001"), 1)
+        out = self.root / "site"
+        code = run_render("2401.00001", str(out), allow_fail=False)
+        self.assertEqual(code, 1)
+        self.assertFalse(out.exists())
+
+    def test_allow_fail_writes_a_warning_block(self) -> None:
+        _write_pair("banana boats sail at dawn")
+        run_verify("2401.00001")
+        out = self.root / "site"
+        code = run_render("2401.00001", str(out), allow_fail=True)
+        self.assertEqual(code, 0)
+        index = out / "widget-models" / "index.md"
+        text = index.read_text(encoding="utf-8")
+        self.assertIn("WARNING", text)
+        self.assertIn("--allow-fail", text)
+        self.assertIn("draft: true", text)
+
+    def test_render_writes_frontmatter_and_korean_sections(self) -> None:
+        _write_pair("Widgets are useful.")
+        self.assertEqual(run_verify("2401.00001"), 0)
+        out = self.root / "site"
+        code = run_render("2401.00001", str(out))
+        self.assertEqual(code, 0)
+        text = (out / "widget-models" / "index.md").read_text(encoding="utf-8")
+        self.assertNotIn("WARNING", text)
+        for heading in (
+            "한 줄 요약",
+            "핵심 질문",
+            "방법",
+            "결과",
+            "한계",
+            "X 글 주장 vs 논문",
+            "검증 결과",
+        ):
+            self.assertIn(heading, text)
+        self.assertIn('title: "Widget Models"', text)
+        self.assertIn("draft: true", text)
+        self.assertIn("source_paper:", text)
+        self.assertIn("https://arxiv.org/abs/2401.00001", text)
+        self.assertIn("source_post:", text)
+        self.assertIn("https://x.com/ada/status/1", text)
+        self.assertIn("> Widgets are useful.", text)
+        self.assertIn("절 1", text)
+        self.assertIn("| PASS |", text)
