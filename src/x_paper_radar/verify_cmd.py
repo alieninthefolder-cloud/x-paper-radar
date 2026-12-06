@@ -1,6 +1,8 @@
+import json
 import re
 import sys
 
+from x_paper_radar.check_cmd import semantic_is_fresh
 from x_paper_radar.ids import canonical_arxiv_id, is_valid_arxiv_id
 from x_paper_radar.normalize import match_quote
 from x_paper_radar.paths import paper_dir, read_json, write_json
@@ -99,10 +101,26 @@ def run_verify(arxiv_id: str) -> int:
     draft = read_json(draft_path)
     report = verify_draft(paper, draft)
     report["arxiv_id"] = arxiv_id
+    kept = _preserved_semantic(draft, folder / "verify.json")
+    if kept is not None:
+        report["semantic"] = kept
     write_json(folder / "verify.json", report)
     _print_table(report["checks"])
     print(folder / "verify.json")
     return 0 if report["passed"] else 1
+
+
+def _preserved_semantic(draft: dict, path) -> dict | None:
+    if not path.is_file():
+        return None
+    try:
+        old = read_json(path)
+    except (OSError, ValueError, json.JSONDecodeError):
+        return None
+    block = old.get("semantic")
+    if isinstance(block, dict) and semantic_is_fresh({"semantic": block}, draft):
+        return block
+    return None
 
 
 def _check_one(sections: list[dict], kind: str, index: int, quote: str, section: str) -> dict:

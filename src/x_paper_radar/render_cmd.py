@@ -4,7 +4,7 @@ import sys
 import unicodedata
 from pathlib import Path
 
-from x_paper_radar.check_cmd import semantic_refused
+from x_paper_radar.check_cmd import semantic_is_fresh, semantic_items, semantic_refused
 from x_paper_radar.ids import canonical_arxiv_id, is_valid_arxiv_id
 from x_paper_radar.paths import paper_dir, read_json
 
@@ -16,6 +16,7 @@ SEMANTIC_WARNING = (
     "> **WARNING:** A quote does not support its claim, or a limitation is not stated by the authors. "
     "Rendered because --allow-fail was set."
 )
+SEMANTIC_NOT_RUN = "Semantic check not run"
 
 
 _SLUG_LIMIT = 60
@@ -72,7 +73,7 @@ def render_markdown(
     if allow_fail and _quote_fail(verify):
         lines.append(WARNING_BLOCK)
         lines.append("")
-    if allow_fail and semantic_refused(verify):
+    if allow_fail and _semantic_fail(verify, draft):
         lines.append(SEMANTIC_WARNING)
         lines.append("")
     for note in draft.get("truncation_notes") or []:
@@ -90,7 +91,7 @@ def render_markdown(
     lines.append("")
     lines.extend(_quote_blocks(draft.get("limitations") or [], "text"))
     lines.extend(_post_section(draft.get("post_check") or {}))
-    lines.extend(_verify_section(verify))
+    lines.extend(_verify_section(verify, draft))
     return "\n".join(lines).rstrip() + "\n"
 
 
@@ -110,13 +111,15 @@ def run_render(arxiv_id: str, out: str, allow_fail: bool = False) -> int:
     paper = read_json(paper_path)
     draft = read_json(draft_path)
     verify = read_json(verify_path)
-    if _has_fail(verify) and not allow_fail:
+    if _has_fail(verify, draft) and not allow_fail:
         if _quote_fail(verify):
             print("render refused: verification has FAIL", file=sys.stderr)
-        if semantic_refused(verify):
+        if _semantic_fail(verify, draft):
             print("render refused: semantic check failed", file=sys.stderr)
         return 1
-    text = render_markdown(paper, draft, verify, allow_fail=allow_fail and _has_fail(verify))
+    if not semantic_is_fresh(verify, draft):
+        print(SEMANTIC_NOT_RUN)
+    text = render_markdown(paper, draft, verify, allow_fail=allow_fail and _has_fail(verify, draft))
     slug = slugify(str(paper.get("title") or ""), arxiv_id)
     dest = Path(out) / slug
     dest.mkdir(parents=True, exist_ok=True)
@@ -133,8 +136,12 @@ def _quote_fail(verify: dict) -> bool:
     return verify.get("passed") is not True
 
 
-def _has_fail(verify: dict) -> bool:
-    return _quote_fail(verify) or semantic_refused(verify)
+def _semantic_fail(verify: dict, draft: dict) -> bool:
+    return semantic_is_fresh(verify, draft) and semantic_refused(verify)
+
+
+def _has_fail(verify: dict, draft: dict) -> bool:
+    return _quote_fail(verify) or _semantic_fail(verify, draft)
 
 
 def _section(heading: str, body: str) -> list[str]:
@@ -185,7 +192,7 @@ def _post_section(post: object) -> list[str]:
     ]
 
 
-def _verify_section(verify: dict) -> list[str]:
+def _verify_section(verify: dict, draft: dict) -> list[str]:
     lines = [
         "## 검증 결과",
         "",
@@ -211,7 +218,41 @@ def _verify_section(verify: dict) -> list[str]:
             )
         )
     lines.append("")
+    if semantic_is_fresh(verify, draft):
+        lines.extend(_semantic_table(semantic_items(verify) or []))
+    else:
+        lines.append(SEMANTIC_NOT_RUN)
+        lines.append("")
     return lines
+
+
+def _semantic_table(items: list) -> list[str]:
+    lines = [
+        "| 항목 | support | author_limitation |",
+        "| --- | --- | --- |",
+    ]
+    rows = [item for item in items if isinstance(item, dict)]
+    if not rows:
+        lines.append("| - | - | - |")
+    for item in rows:
+        label = f"{item.get('kind', '')} {item.get('index', '')}".strip()
+        lines.append(
+            "| {label} | {support} | {author} |".format(
+                label=_cell(label),
+                support=_cell(item.get("support", "")),
+                author=_cell(_author_cell(item.get("is_author_limitation"))),
+            )
+        )
+    lines.append("")
+    return lines
+
+
+def _author_cell(value: object) -> str:
+    if value is True:
+        return "true"
+    if value is False:
+        return "false"
+    return "-"
 
 
 def _cell(value: object) -> str:

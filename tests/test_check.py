@@ -8,6 +8,7 @@ from unittest.mock import patch
 
 from x_paper_radar.check_cmd import (
     claim_quote_pairs,
+    draft_claims_sha256,
     format_semantic_table,
     normalize_semantic,
     run_check,
@@ -183,9 +184,11 @@ class CheckTests(RootCase):
         stored = read_json(folder / "verify.json")
         self.assertEqual(stored["checks"], before["checks"])
         self.assertTrue(stored["passed"])
-        self.assertEqual(stored["semantic"][1]["is_author_limitation"], True)
-        self.assertEqual(stored["semantic"][2]["support"], "supports")
-        self.assertIn("says less than the post", stored["semantic"][2]["reason"])
+        items = stored["semantic"]["items"]
+        self.assertEqual(stored["semantic"]["draft_sha256"], draft_claims_sha256(_draft()))
+        self.assertEqual(items[1]["is_author_limitation"], True)
+        self.assertEqual(items[2]["support"], "supports")
+        self.assertIn("says less than the post", items[2]["reason"])
         text = captured.getvalue()
         self.assertIn("author_limitation", text)
         self.assertIn("supports", text)
@@ -241,8 +244,8 @@ class CheckTests(RootCase):
         os.environ["RADAR_FAKE_SCRIPT"] = str(script)
         self.assertEqual(run_check("2401.00001"), 1)
         stored = read_json(folder / "verify.json")
-        self.assertEqual(stored["semantic"][0]["support"], "does_not_support")
-        self.assertIs(stored["semantic"][1]["is_author_limitation"], False)
+        self.assertEqual(stored["semantic"]["items"][0]["support"], "does_not_support")
+        self.assertIs(stored["semantic"]["items"][1]["is_author_limitation"], False)
 
     def test_empty_pairs_do_not_call_grok(self) -> None:
         folder = paper_dir("2401.00001")
@@ -259,8 +262,9 @@ class CheckTests(RootCase):
         run.assert_not_called()
         self.assertEqual(code, 0)
         stored = read_json(folder / "verify.json")
+        self.assertEqual(stored["semantic"]["draft_sha256"], draft_claims_sha256(draft))
         self.assertEqual(
-            stored["semantic"],
+            stored["semantic"]["items"],
             [
                 {
                     "kind": "post_check",

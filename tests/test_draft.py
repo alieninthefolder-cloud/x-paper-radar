@@ -95,7 +95,7 @@ class DraftTests(RootCase):
         self.assertEqual(
             [
                 (item["kind"], item["support"], item["is_author_limitation"])
-                for item in verify["semantic"]
+                for item in verify["semantic"]["items"]
             ],
             [
                 ("result", "supports", None),
@@ -123,7 +123,7 @@ class DraftTests(RootCase):
         self.assertEqual(run_draft("2401.00001", lang="ko"), 1)
         verify = read_json(paper_dir("2401.00001") / "verify.json")
         self.assertFalse(verify["passed"])
-        self.assertEqual(verify["semantic"][0]["support"], "supports")
+        self.assertEqual(verify["semantic"]["items"][0]["support"], "supports")
 
     def test_no_claim_verdict_is_kept_and_unknown_becomes_unclear(self) -> None:
         payload = {

@@ -1,6 +1,7 @@
 import json
 
-from x_paper_radar.paths import paper_dir, write_json
+from x_paper_radar.check_cmd import draft_claims_sha256
+from x_paper_radar.paths import paper_dir, read_json, write_json
 from x_paper_radar.verify_cmd import run_verify, verify_draft
 
 from tests.support import RootCase
@@ -136,3 +137,31 @@ class VerifyTests(RootCase):
         result = next(check for check in report["checks"] if check["kind"] == "result")
         self.assertEqual(result["reason"], "empty_quote")
         self.assertEqual(result["status"], "FAIL")
+
+    def test_verify_keeps_semantic_only_for_the_same_claims_and_quotes(self) -> None:
+        folder = paper_dir("2401.00001")
+        write_json(folder / "paper.json", _paper())
+        draft = _draft("Widgets are useful.", "1")
+        write_json(folder / "draft.json", draft)
+        self.assertEqual(run_verify("2401.00001"), 0)
+        items = [
+            {
+                "kind": "result",
+                "index": 0,
+                "support": "supports",
+                "is_author_limitation": None,
+                "reason": "kept",
+            }
+        ]
+        stored = read_json(folder / "verify.json")
+        stored["semantic"] = {"draft_sha256": draft_claims_sha256(draft), "items": items}
+        write_json(folder / "verify.json", stored)
+        self.assertEqual(run_verify("2401.00001"), 0)
+        kept = read_json(folder / "verify.json")
+        self.assertEqual(kept["semantic"]["items"], items)
+        self.assertTrue(kept["passed"])
+        draft["results"][0]["quote"] = "A different sentence."
+        write_json(folder / "draft.json", draft)
+        self.assertEqual(run_verify("2401.00001"), 1)
+        dropped = read_json(folder / "verify.json")
+        self.assertNotIn("semantic", dropped)

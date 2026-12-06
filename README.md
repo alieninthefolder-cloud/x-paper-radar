@@ -83,7 +83,10 @@ python3 -m x_paper_radar render 2401.12345 --out out
 `check` asks whether a result or limitation quote supports its claim, and whether a limitation quote is the authors stating a limitation.
 For a post check, it asks whether the quote supports the verdict and its explanation. An overstated verdict is supported when the quote shows that the paper says less than the post.
 A `no_claim` verdict with an empty quote is not sent to the model. Its support is `n/a`.
-It writes `semantic` into `verify.json`.
+It writes `semantic` into `verify.json`, with a sha256 of the draft's claims and quotes.
+`verify` keeps that block when the hash still matches, and drops it when the draft's claims or quotes changed.
+`render` prints `Semantic check not run` and adds that note to `index.md` when the block is missing or stale.
+When the block matches, the verification section lists each item's support and author_limitation.
 Set `RADAR_CHECK_MODEL` to pass `-m` for that call. When the variable is unset, the command has no `-m` flag.
 A post that only restates the title, or states no checkable claim, gets verdict `no_claim`. Render then says "No checkable claim in the post."
 `render` exits 1 when verification has a FAIL, when any semantic item is `does_not_support`, or when a limitation has `is_author_limitation` false, unless you pass `--allow-fail`.

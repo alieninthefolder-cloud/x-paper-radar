@@ -1,3 +1,7 @@
+import io
+from contextlib import redirect_stdout
+
+from x_paper_radar.check_cmd import draft_claims_sha256
 from x_paper_radar.paths import paper_dir, read_json, write_json
 from x_paper_radar.render_cmd import run_render
 from x_paper_radar.verify_cmd import run_verify
@@ -73,6 +77,7 @@ class RenderTests(RootCase):
         self.assertEqual(code, 0)
         text = (out / "widget-models" / "index.md").read_text(encoding="utf-8")
         self.assertNotIn("WARNING", text)
+        self.assertIn("Semantic check not run", text)
         for heading in (
             "한 줄 요약",
             "핵심 질문",
@@ -113,16 +118,20 @@ class RenderTests(RootCase):
         _write_pair("Widgets are useful.")
         self.assertEqual(run_verify("2401.00001"), 0)
         folder = paper_dir("2401.00001")
+        draft = read_json(folder / "draft.json")
         verify = read_json(folder / "verify.json")
-        verify["semantic"] = [
-            {
-                "kind": "result",
-                "index": 0,
-                "support": "does_not_support",
-                "is_author_limitation": None,
-                "reason": "The quote is a caption.",
-            }
-        ]
+        verify["semantic"] = {
+            "draft_sha256": draft_claims_sha256(draft),
+            "items": [
+                {
+                    "kind": "result",
+                    "index": 0,
+                    "support": "does_not_support",
+                    "is_author_limitation": None,
+                    "reason": "The quote is a caption.",
+                }
+            ],
+        }
         write_json(folder / "verify.json", verify)
         out = self.root / "site"
         self.assertEqual(run_render("2401.00001", str(out), allow_fail=False), 1)
@@ -132,22 +141,57 @@ class RenderTests(RootCase):
         self.assertIn("does not support its claim", text)
         self.assertIn("--allow-fail", text)
         self.assertNotIn("did not all match the paper", text)
+        self.assertIn("| result 0 | does_not_support | - |", text)
+        self.assertNotIn("Semantic check not run", text)
 
     def test_render_refuses_a_limitation_the_authors_did_not_state(self) -> None:
         _write_pair("Widgets are useful.")
         self.assertEqual(run_verify("2401.00001"), 0)
         folder = paper_dir("2401.00001")
+        draft = read_json(folder / "draft.json")
         verify = read_json(folder / "verify.json")
-        verify["semantic"] = [
-            {
-                "kind": "limitation",
-                "index": 0,
-                "support": "supports",
-                "is_author_limitation": False,
-                "reason": "This is a table caption.",
-            }
-        ]
+        verify["semantic"] = {
+            "draft_sha256": draft_claims_sha256(draft),
+            "items": [
+                {
+                    "kind": "limitation",
+                    "index": 0,
+                    "support": "supports",
+                    "is_author_limitation": False,
+                    "reason": "This is a table caption.",
+                }
+            ],
+        }
         write_json(folder / "verify.json", verify)
         out = self.root / "site"
         self.assertEqual(run_render("2401.00001", str(out)), 1)
         self.assertFalse(out.exists())
+
+    def test_stale_semantic_warns_and_does_not_refuse(self) -> None:
+        _write_pair("Widgets are useful.")
+        self.assertEqual(run_verify("2401.00001"), 0)
+        folder = paper_dir("2401.00001")
+        verify = read_json(folder / "verify.json")
+        verify["semantic"] = {
+            "draft_sha256": "0" * 64,
+            "items": [
+                {
+                    "kind": "result",
+                    "index": 0,
+                    "support": "does_not_support",
+                    "is_author_limitation": None,
+                    "reason": "STALE_REASON",
+                }
+            ],
+        }
+        write_json(folder / "verify.json", verify)
+        out = self.root / "site"
+        captured = io.StringIO()
+        with redirect_stdout(captured):
+            code = run_render("2401.00001", str(out))
+        self.assertEqual(code, 0)
+        text = (out / "widget-models" / "index.md").read_text(encoding="utf-8")
+        self.assertIn("Semantic check not run", text)
+        self.assertIn("Semantic check not run", captured.getvalue())
+        self.assertNotIn("STALE_REASON", text)
+        self.assertNotIn("does_not_support", text)

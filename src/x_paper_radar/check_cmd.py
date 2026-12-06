@@ -1,3 +1,5 @@
+import hashlib
+import json
 import os
 import sys
 
@@ -69,11 +71,59 @@ def normalize_semantic(pairs: list[dict], payload: object) -> list[dict]:
     return semantic
 
 
+def draft_claims_sha256(draft: dict) -> str:
+    results = draft.get("results") if isinstance(draft.get("results"), list) else []
+    limitations = draft.get("limitations") if isinstance(draft.get("limitations"), list) else []
+    post = draft.get("post_check") if isinstance(draft.get("post_check"), dict) else None
+    payload = {
+        "results": [
+            {"claim": _text(item.get("claim")), "quote": _text(item.get("quote"))}
+            for item in results
+            if isinstance(item, dict)
+        ],
+        "limitations": [
+            {"text": _text(item.get("text")), "quote": _text(item.get("quote"))}
+            for item in limitations
+            if isinstance(item, dict)
+        ],
+        "post_check": None
+        if post is None
+        else {
+            "post_claim": _text(post.get("post_claim")),
+            "quote": _text(post.get("quote")),
+            "verdict": _text(post.get("verdict")).strip(),
+            "explanation": _text(post.get("explanation")),
+        },
+    }
+    raw = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def semantic_block(draft: dict, items: list) -> dict:
+    return {"draft_sha256": draft_claims_sha256(draft), "items": items}
+
+
+def semantic_is_fresh(verify: dict, draft: dict) -> bool:
+    block = verify.get("semantic")
+    if not isinstance(block, dict) or not isinstance(block.get("items"), list):
+        return False
+    return block.get("draft_sha256") == draft_claims_sha256(draft)
+
+
+def semantic_items(verify: dict) -> list | None:
+    block = verify.get("semantic")
+    if isinstance(block, dict) and isinstance(block.get("items"), list):
+        return block["items"]
+    if isinstance(block, list):
+        return block
+    return None
+
+
 def semantic_refused(verify: dict) -> bool:
     if "semantic" not in verify:
         return False
-    items = verify.get("semantic")
-    if not isinstance(items, list):
+    items = semantic_items(verify)
+    if items is None:
         return True
     for item in items:
         if not isinstance(item, dict):
@@ -138,7 +188,7 @@ def run_check(arxiv_id: str) -> int:
     report = read_json(verify_path)
     if not judged:
         semantic = normalize_semantic(pairs, {"items": []})
-        report["semantic"] = semantic
+        report["semantic"] = semantic_block(draft, semantic)
         write_json(verify_path, report)
         print(format_semantic_table(semantic))
         print(verify_path)
@@ -156,7 +206,7 @@ def run_check(arxiv_id: str) -> int:
         print(str(exc), file=sys.stderr)
         return 1
     semantic = normalize_semantic(pairs, payload)
-    report["semantic"] = semantic
+    report["semantic"] = semantic_block(draft, semantic)
     write_json(verify_path, report)
     print(format_semantic_table(semantic))
     print(verify_path)
