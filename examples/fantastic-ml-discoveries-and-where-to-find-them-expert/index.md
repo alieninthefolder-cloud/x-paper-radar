@@ -79,3 +79,13 @@ No checkable claim in the post.
 | limitation 1 | Abstract | PASS | 1.000 | exact |
 | limitation 2 | 1 Introduction | PASS | 1.000 | exact |
 | post_check 0 |  | PASS | - | no_claim |
+
+| 항목 | support | author_limitation |
+| --- | --- | --- |
+| result 0 | supports | - |
+| result 1 | supports | - |
+| result 2 | supports | - |
+| limitation 0 | supports | true |
+| limitation 1 | supports | true |
+| limitation 2 | supports | true |
+| post_check 0 | n/a | - |

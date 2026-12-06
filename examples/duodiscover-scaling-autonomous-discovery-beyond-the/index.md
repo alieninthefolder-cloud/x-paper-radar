@@ -100,3 +100,5 @@ vLLM에서 기본 코드 대비 1.92배, SQLite에서 1.38배를 보고합니다
 | limitation 0 | 6 | PASS | 1.000 | exact |
 | limitation 1 | 6 | PASS | 1.000 | exact |
 | post_check 0 | 1 | PASS | 1.000 | exact |
+
+Semantic check not run
