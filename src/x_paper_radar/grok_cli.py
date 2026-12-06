@@ -9,7 +9,7 @@ from x_paper_radar.paths import runs_dir
 
 DEFAULT_TIMEOUT_SECONDS = 300.0
 
-GROK_TOOL_ALLOWLIST = (
+NATIVE_TOOLS = (
     "x_keyword_search",
     "x_semantic_search",
     "x_thread_fetch",
@@ -19,6 +19,12 @@ GROK_TOOL_ALLOWLIST = (
     "open_page",
     "open_page_with_find",
 )
+UNIFIED_TOOLS = (
+    "XSearch",
+    "WebSearch",
+    "WebFetch",
+)
+GROK_TOOL_ALLOWLIST = NATIVE_TOOLS
 
 _script_path: str | None = None
 _script_index = 0
@@ -34,6 +40,15 @@ class GrokCall:
     total_cost_usd: float | None
     retried: bool
     raw: dict
+    binary: str = ""
+    version: str | None = None
+
+
+@dataclass(frozen=True)
+class _ProcessResult:
+    stdout: str
+    binary: str
+    version: str | None
 
 
 def reset_fake_state() -> None:
@@ -59,16 +74,29 @@ def complete(
     if timeout is None:
         timeout = float(os.environ.get("RADAR_GROK_TIMEOUT", DEFAULT_TIMEOUT_SECONDS))
     retried = False
-    parsed = _parse_envelope(_invoke(prompt, schema, timeout))
+    first = _invoke(prompt, schema, timeout)
+    parsed = _parse_envelope(first.stdout)
+    binary = first.binary
+    version = first.version
     if parsed is None:
         retried = True
-        parsed = _parse_envelope(_invoke(prompt, schema, timeout))
+        second = _invoke(prompt, schema, timeout)
+        parsed = _parse_envelope(second.stdout)
+        binary = second.binary
+        version = second.version
         if parsed is None:
             raise GrokCLIError(
                 "Grok CLI output was not JSON with a string result after one retry"
             )
     result, cost, raw = parsed
-    call = GrokCall(result=result, total_cost_usd=cost, retried=retried, raw=raw)
+    call = GrokCall(
+        result=result,
+        total_cost_usd=cost,
+        retried=retried,
+        raw=raw,
+        binary=binary,
+        version=version,
+    )
     _log_call(call, kind)
     return call
 
@@ -96,9 +124,68 @@ def structured_payload(call: GrokCall) -> dict | list:
         raise
 
 
-def _invoke(prompt: str, schema: dict | None, timeout: float) -> str:
+def grok_binary() -> str:
+    return os.environ.get("RADAR_GROK_BIN") or "grok"
+
+
+def child_environment() -> dict[str, str]:
+    env = dict(os.environ)
+    if "GROK_UPDATE_CHANNEL" not in env:
+        env["GROK_UPDATE_CHANNEL"] = "stable"
+    return env
+
+
+def is_unified_build(version_text: str) -> bool:
+    if "[unified]" in version_text:
+        return True
+    return version_text.strip().startswith("grok 2.")
+
+
+def tools_for_version(version_text: str) -> tuple[str, ...]:
+    if is_unified_build(version_text):
+        return UNIFIED_TOOLS
+    return NATIVE_TOOLS
+
+
+def build_grok_command(
+    binary: str,
+    prompt: str,
+    schema: dict | None,
+    tools: tuple[str, ...],
+) -> list[str]:
+    command = [
+        binary,
+        "-p",
+        prompt,
+        "--output-format",
+        "json",
+        "--permission-mode",
+        "dontAsk",
+        "--deny",
+        "MCPTool(*)",
+        "--no-subagents",
+        "--tools",
+        ",".join(tools),
+    ]
+    if schema is not None:
+        command.extend(["--json-schema", json.dumps(schema, ensure_ascii=False)])
+    return command
+
+
+def reject_if_tools_left_open(stderr: str) -> None:
+    if "stay available" in stderr:
+        raise GrokCLIError(
+            "grok left tools outside the allowlist available; refusing the output"
+        )
+
+
+def _invoke(prompt: str, schema: dict | None, timeout: float) -> _ProcessResult:
     if os.environ.get("RADAR_FAKE_GROK") == "1":
-        return _fake_stdout(prompt)
+        return _ProcessResult(
+            stdout=_fake_stdout(prompt),
+            binary=grok_binary(),
+            version=None,
+        )
     return _real_stdout(prompt, schema, timeout)
 
 
@@ -128,32 +215,41 @@ def _fake_stdout(prompt: str) -> str:
     return (fixtures_dir() / name).read_text(encoding="utf-8")
 
 
-def _real_stdout(prompt: str, schema: dict | None, timeout: float) -> str:
-    command = [
-        "grok",
-        "-p",
-        prompt,
-        "--output-format",
-        "json",
-        "--always-approve",
-        "--tools",
-        ",".join(GROK_TOOL_ALLOWLIST),
-    ]
-    if schema is not None:
-        command.extend(["--json-schema", json.dumps(schema, ensure_ascii=False)])
+def _real_stdout(prompt: str, schema: dict | None, timeout: float) -> _ProcessResult:
+    binary = grok_binary()
+    env = child_environment()
+    version = _read_version(binary, env, timeout)
+    command = build_grok_command(binary, prompt, schema, tools_for_version(version))
+    completed = _run(command, env, timeout)
+    reject_if_tools_left_open(completed.stderr or "")
+    return _ProcessResult(stdout=completed.stdout or "", binary=binary, version=version)
+
+
+def _read_version(binary: str, env: dict[str, str], timeout: float) -> str:
+    completed = _run([binary, "--version"], env, timeout)
+    stdout = (completed.stdout or "").strip()
+    stderr = (completed.stderr or "").strip()
+    if stdout and stderr:
+        return stdout + "\n" + stderr
+    return stdout or stderr
+
+
+def _run(
+    command: list[str], env: dict[str, str], timeout: float
+) -> subprocess.CompletedProcess[str]:
     try:
-        completed = subprocess.run(
+        return subprocess.run(
             command,
             capture_output=True,
             text=True,
             timeout=timeout,
             check=False,
+            env=env,
         )
     except subprocess.TimeoutExpired as exc:
         raise GrokCLIError(f"grok timed out after {timeout} seconds") from exc
     except FileNotFoundError as exc:
-        raise GrokCLIError("grok CLI was not found on PATH") from exc
-    return completed.stdout or ""
+        raise GrokCLIError(f"grok CLI was not found: {command[0]}") from exc
 
 
 def _parse_envelope(raw_text: str) -> tuple[str, float | None, dict] | None:
@@ -195,6 +291,8 @@ def _log_call(call: GrokCall, kind: str) -> None:
     record = {
         "ts": datetime.now(timezone.utc).isoformat(),
         "kind": kind,
+        "binary": call.binary,
+        "version": call.version,
         "total_cost_usd": call.total_cost_usd,
         "retried": call.retried,
     }

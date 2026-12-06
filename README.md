@@ -11,16 +11,33 @@ This tool puts the post's claim next to the paper and keeps the quote only when 
 
 Model work goes through the local Grok Build CLI in headless mode.
 No xAI API key is used.
+The binary is `grok` on `PATH`, or the path in `RADAR_GROK_BIN`.
+The child process sets `GROK_UPDATE_CHANNEL=stable` when that variable is not already set.
+That stops the installed `grok` from switching itself to the unified build.
 
 ```text
-grok -p <prompt> --output-format json --json-schema <schema> --always-approve
+<bin> -p <prompt> --output-format json --json-schema <schema> \
+  --permission-mode dontAsk --deny 'MCPTool(*)' --no-subagents --tools <allowlist>
 ```
 
-The process passes `--tools` with only `x_keyword_search`, `x_semantic_search`, `x_thread_fetch`, `x_user_search`, `web_search`, `web_fetch`, `open_page`, and `open_page_with_find`.
-`--always-approve` is required because a headless run refuses tool calls that need approval.
-Shell and file-write tools are outside that allowlist.
-Each call parses the JSON field `result` (a string) and appends `total_cost_usd` to `runs/<date>/grok_log.jsonl`.
-`total_cost_usd` is omitted from the log value (stored as null) when Grok does not report a complete cost.
+`--permission-mode dontAsk` lets the headless run call an allowlisted tool without a prompt.
+`--deny 'MCPTool(*)'` blocks MCP tools.
+`--no-subagents` blocks subagents.
+`--always-approve` is not used.
+On the unified build, an unknown `--tools` list prints `names no tool, so other tools stay available`, and `--always-approve` then leaves shell, file writes, and MCP tools available.
+If stderr contains `stay available`, this tool raises and discards the output.
+
+The process reads `<bin> --version` and passes one tool list.
+A native binary gets `x_keyword_search`, `x_semantic_search`, `x_thread_fetch`, `x_user_search`, `web_search`, `web_fetch`, `open_page`, and `open_page_with_find`.
+A unified binary gets `XSearch`, `WebSearch`, and `WebFetch`.
+Unified means the version text contains `[unified]`, or the text starts with `grok 2.`.
+
+The unified build's X search can answer `X search is not available for this account`.
+The native binary `~/.grok/downloads/grok-1.0.104-macos-aarch64` with `GROK_UPDATE_CHANNEL=stable` searches X and reports `total_cost_usd`.
+Set `RADAR_GROK_BIN` to that path when the `grok` on `PATH` is the unified build.
+
+Each call parses the JSON field `result` (a string) and appends `binary`, `version`, and `total_cost_usd` to `runs/<date>/grok_log.jsonl`.
+`total_cost_usd` is null when Grok does not report a complete cost.
 Like and repost counts come from Grok's X search tool output, not from the X API.
 
 Tests set `RADAR_FAKE_GROK=1`.
