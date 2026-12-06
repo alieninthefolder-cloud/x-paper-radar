@@ -13,15 +13,32 @@ WARNING_BLOCK = (
 )
 
 
+_SLUG_LIMIT = 60
+
+
 def slugify(title: str, arxiv_id: str) -> str:
     decomposed = unicodedata.normalize("NFKD", title)
     ascii_text = decomposed.encode("ascii", "ignore").decode("ascii")
     slug = re.sub(r"[^A-Za-z0-9]+", "-", ascii_text).strip("-").lower()
-    slug = slug[:80].strip("-")
+    slug = _cut_slug(slug, _SLUG_LIMIT)
     if slug:
         return slug
     fallback = re.sub(r"[^A-Za-z0-9]+", "-", arxiv_id).strip("-").lower()
-    return fallback or "paper"
+    return _cut_slug(fallback, _SLUG_LIMIT) or "paper"
+
+
+def _cut_slug(slug: str, limit: int) -> str:
+    slug = slug.strip("-")
+    if len(slug) <= limit:
+        return slug
+    head = slug[:limit]
+    at_boundary = head.endswith("-") or slug[limit] == "-"
+    if at_boundary:
+        return head.strip("-")
+    boundary = head.rfind("-")
+    if boundary > 0:
+        return head[:boundary].strip("-")
+    return head.strip("-")
 
 
 def render_markdown(
@@ -132,7 +149,17 @@ def _quote_blocks(items: object, text_key: str) -> list[str]:
 def _post_section(post: object) -> list[str]:
     if not isinstance(post, dict):
         post = {}
-    lines = [
+    if post.get("verdict") == "no_claim":
+        return [
+            "## X 글 주장 vs 논문",
+            "",
+            "No checkable claim in the post.",
+            "",
+            f"- 주장: {post.get('post_claim', '')}",
+            "- 판정: no_claim",
+            "",
+        ]
+    return [
         "## X 글 주장 vs 논문",
         "",
         f"- 주장: {post.get('post_claim', '')}",
@@ -141,7 +168,6 @@ def _post_section(post: object) -> list[str]:
         f"- 인용 (절 {post.get('section', '')}): {post.get('quote', '')}",
         "",
     ]
-    return lines
 
 
 def _verify_section(verify: dict) -> list[str]:

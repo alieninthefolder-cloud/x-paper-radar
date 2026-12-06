@@ -57,8 +57,23 @@ def iter_quotes(draft: dict):
 
 def verify_draft(paper: dict, draft: dict) -> dict:
     sections = paper.get("sections") if isinstance(paper.get("sections"), list) else []
+    post = draft.get("post_check") if isinstance(draft.get("post_check"), dict) else {}
+    no_claim = _text(post.get("verdict")).strip() == "no_claim"
     checks = []
     for kind, index, quote, section in iter_quotes(draft):
+        if no_claim and kind == "post_check":
+            checks.append(
+                {
+                    "kind": kind,
+                    "index": index,
+                    "section": section,
+                    "quote": quote,
+                    "status": "PASS",
+                    "reason": "no_claim",
+                    "ratio": None,
+                }
+            )
+            continue
         checks.append(_check_one(sections, kind, index, quote, section))
     passed = all(check["status"] == "PASS" for check in checks)
     return {"arxiv_id": paper.get("id", ""), "passed": passed, "checks": checks}

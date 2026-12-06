@@ -21,6 +21,7 @@ The process passes `--tools` with only `x_keyword_search`, `x_semantic_search`, 
 Shell and file-write tools are outside that allowlist.
 Each call parses the JSON field `result` (a string) and appends `total_cost_usd` to `runs/<date>/grok_log.jsonl`.
 `total_cost_usd` is omitted from the log value (stored as null) when Grok does not report a complete cost.
+Like and repost counts come from Grok's X search tool output, not from the X API.
 
 Tests set `RADAR_FAKE_GROK=1`.
 The fake reader loads canned CLI output from `tests/fixtures/` and does not touch the network.
@@ -41,7 +42,10 @@ python3 -m x_paper_radar verify 2401.12345
 python3 -m x_paper_radar render 2401.12345 --out out
 ```
 
+`find` reads `radar_config.json`. Pass `--config PATH` to use another file.
+`draft` keeps a 60000-character budget (`--max-chars`). It sends the abstract, introduction, method, results, and the other core sections, and it skips references, acknowledgments, and appendices unless you pass `--full`.
 `draft` runs `verify` at the end.
+A post that only restates the title, or states no checkable claim, gets verdict `no_claim`. Render then says "No checkable claim in the post."
 `render` exits 1 when verification has a FAIL, unless you pass `--allow-fail`.
 That flag adds a warning block at the top of `index.md`.
 
@@ -53,10 +57,10 @@ The User-Agent includes the project name `x-paper-radar`.
 `find` prints a table and writes `runs/<date>/candidates.json`:
 
 ```text
-arxiv_id      author_handle  likes  reposts  post_claim
-------------  -------------  -----  -------  -------------------
-2401.00001    ada            10     1        We solved agents.
-2401.00002v3  edsger         5      5        The bound is tight.
+score  handle  likes  fetchable  has_claim  claim
+-----  ------  -----  ---------  ---------  -------------------
+400    ada     400    yes        yes        We solved agents.
+320    edsger  320    yes        yes        The bound is tight.
 ```
 
 `render` writes `<out>/<slug>/index.md`:
@@ -100,6 +104,7 @@ The tests do not call X or arXiv.
 ## Limitations
 
 - X search only returns what Grok's X search tools return. Many posts are missing.
+- Like and repost counts come from that tool output, not from the X API.
 - arXiv HTML is not published for every paper. The tool then keeps the abstract only and sets `fulltext_available` to false.
 - The model can still misread a section. The verify step is deterministic and does not call a model. Render refuses a draft that has a failed quote.
 - Deduping uses the full arXiv id string. `2401.12345` and `2401.12345v2` stay as two rows.

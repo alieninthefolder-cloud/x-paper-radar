@@ -1,4 +1,4 @@
-from x_paper_radar.paths import paper_dir, write_json
+from x_paper_radar.paths import paper_dir, read_json, write_json
 from x_paper_radar.render_cmd import run_render
 from x_paper_radar.verify_cmd import run_verify
 
@@ -92,3 +92,19 @@ class RenderTests(RootCase):
         self.assertIn("> Widgets are useful.", text)
         self.assertIn("절 1", text)
         self.assertIn("| PASS |", text)
+
+    def test_no_claim_renders_the_fixed_sentence(self) -> None:
+        _write_pair("Widgets are useful.")
+        folder = paper_dir("2401.00001")
+        draft = read_json(folder / "draft.json")
+        draft["post_check"]["verdict"] = "no_claim"
+        draft["post_check"]["quote"] = "banana boats sail at dawn"
+        draft["post_check"]["section"] = ""
+        write_json(folder / "draft.json", draft)
+        self.assertEqual(run_verify("2401.00001"), 0)
+        out = self.root / "site"
+        self.assertEqual(run_render("2401.00001", str(out)), 0)
+        text = (out / "widget-models" / "index.md").read_text(encoding="utf-8")
+        self.assertIn("No checkable claim in the post.", text)
+        self.assertIn("no_claim", text)
+        self.assertNotIn("banana boats", text)

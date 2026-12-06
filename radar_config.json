@@ -1,0 +1,35 @@
+{
+  "allowlist": [
+    "dair_ai",
+    "omarsar0",
+    "rohanpaul_ai",
+    "_akhaliq",
+    "iScienceLuvr",
+    "emollick",
+    "TheTuringPost",
+    "AnthropicAI",
+    "OpenAI",
+    "GoogleDeepMind",
+    "AIatMeta",
+    "DrJimFan",
+    "askalphaxiv",
+    "simonw",
+    "HuggingPapers",
+    "jiqizhixin"
+  ],
+  "denylist": [
+    "arnaudmercier",
+    "Memoirs",
+    "SciFi",
+    "QuantumPapers",
+    "HEPPhenoPapers",
+    "TheoryPapers",
+    "OWW",
+    "HEI",
+    "MCombinatorics",
+    "FSFG",
+    "bigdata"
+  ],
+  "min_likes_general": 300,
+  "min_likes_allowlist": 100
+}

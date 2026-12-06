@@ -1,7 +1,7 @@
 import argparse
 import sys
 
-from x_paper_radar.draft_cmd import run_draft
+from x_paper_radar.draft_cmd import DEFAULT_MAX_CHARS, run_draft
 from x_paper_radar.fetch_cmd import run_fetch
 from x_paper_radar.find_cmd import run_find
 from x_paper_radar.grok_cli import GrokCLIError
@@ -17,7 +17,10 @@ def main(argv: list[str] | None = None) -> int:
     find.add_argument("--hours", type=int, default=48)
     find.add_argument("--limit", type=int, default=10)
     find.add_argument("--topic", default="")
-    find.set_defaults(func=lambda args: run_find(args.hours, args.limit, args.topic))
+    find.add_argument("--config", default="", help="path to radar_config.json")
+    find.set_defaults(
+        func=lambda args: run_find(args.hours, args.limit, args.topic, args.config)
+    )
 
     fetch = sub.add_parser("fetch", help="download an arXiv abstract and HTML full text")
     fetch.add_argument("arxiv_id")
@@ -27,8 +30,16 @@ def main(argv: list[str] | None = None) -> int:
     draft.add_argument("arxiv_id")
     draft.add_argument("--post-url", default="")
     draft.add_argument("--lang", choices=["ko", "en"], default="ko")
+    draft.add_argument("--full", action="store_true", help="send every section, including references and appendices")
+    draft.add_argument("--max-chars", type=int, default=DEFAULT_MAX_CHARS)
     draft.set_defaults(
-        func=lambda args: run_draft(args.arxiv_id, args.post_url, args.lang)
+        func=lambda args: run_draft(
+            args.arxiv_id,
+            args.post_url,
+            args.lang,
+            full=args.full,
+            max_chars=args.max_chars,
+        )
     )
 
     verify = sub.add_parser("verify", help="check every quote against the cited section")

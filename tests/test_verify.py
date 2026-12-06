@@ -82,6 +82,30 @@ class VerifyTests(RootCase):
         self.assertFalse(stored["passed"])
         self.assertTrue(any(check["status"] == "FAIL" for check in stored["checks"]))
 
+    def test_no_claim_skips_the_post_quote_check(self) -> None:
+        draft = _draft("Widgets are useful.", "1")
+        draft["post_check"]["verdict"] = "no_claim"
+        draft["post_check"]["quote"] = "banana boats sail at dawn"
+        draft["post_check"]["section"] = ""
+        report = verify_draft(_paper(), draft)
+        post = next(check for check in report["checks"] if check["kind"] == "post_check")
+        self.assertEqual(post["status"], "PASS")
+        self.assertEqual(post["reason"], "no_claim")
+        self.assertIsNone(post["ratio"])
+        self.assertTrue(report["passed"])
+
+    def test_no_claim_still_checks_result_quotes(self) -> None:
+        draft = _draft("banana boats sail at dawn", "1")
+        draft["post_check"]["verdict"] = "no_claim"
+        draft["post_check"]["quote"] = ""
+        draft["post_check"]["section"] = ""
+        report = verify_draft(_paper(), draft)
+        post = next(check for check in report["checks"] if check["kind"] == "post_check")
+        result = next(check for check in report["checks"] if check["kind"] == "result")
+        self.assertEqual(post["reason"], "no_claim")
+        self.assertEqual(result["status"], "FAIL")
+        self.assertFalse(report["passed"])
+
     def test_empty_quote_fails(self) -> None:
         report = verify_draft(_paper(), _draft("   ", "1"))
         result = next(check for check in report["checks"] if check["kind"] == "result")

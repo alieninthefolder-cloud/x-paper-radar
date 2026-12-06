@@ -30,11 +30,23 @@ class FindTests(RootCase):
         self.assertEqual(document["hours"], 48)
         self.assertEqual(document["topic"], "LLM agents")
         self.assertEqual(
-            [item["arxiv_id"] for item in document["items"]],
+            [item["arxiv_id"] for item in document["chosen"]],
             ["2401.00001", "2401.00002v3"],
         )
-        self.assertEqual(document["items"][0]["post_claim"], "We solved agents.")
-        self.assertEqual(document["items"][0]["likes"], 10)
+        self.assertEqual(document["items"], document["chosen"])
+        self.assertEqual(document["chosen"][0]["post_claim"], "We solved agents.")
+        self.assertEqual(document["chosen"][0]["likes"], 400)
+        self.assertEqual(document["chosen"][0]["score"], 402)
+        self.assertTrue(document["chosen"][0]["fetchable"])
+        self.assertEqual(document["config"]["min_likes_general"], 300)
+        self.assertEqual(document["config"]["min_likes_allowlist"], 100)
+        self.assertEqual(document["rejected"][0]["reason"], "duplicate")
+        self.assertEqual(document["rejected"][0]["author_handle"], "grace")
+        handles = [
+            item["author_handle"]
+            for item in document["chosen"] + document["rejected"]
+        ]
+        self.assertNotIn("linus", handles)
         log_path = self.root / "runs" / date.today().isoformat() / "grok_log.jsonl"
         self.assertIn("total_cost_usd", log_path.read_text(encoding="utf-8"))
 
@@ -56,5 +68,7 @@ class FindTests(RootCase):
         path = self.root / "runs" / date.today().isoformat() / "candidates.json"
         document = json.loads(path.read_text(encoding="utf-8"))
         self.assertEqual(document["hours"], 24)
-        self.assertIn("2401.00001", completed.stdout)
+        self.assertIn("ada", completed.stdout)
+        self.assertIn("fetchable", completed.stdout)
         self.assertNotIn("not-an-id", completed.stdout)
+        self.assertNotIn("DUPLICATE_CLAIM_MARKER", completed.stdout)
