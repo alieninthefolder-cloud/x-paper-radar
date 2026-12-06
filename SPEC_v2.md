@@ -3,7 +3,10 @@
 Real runs of v1 showed four problems. Fix them in phases. Keep: Python stdlib only, no pip installs,
 no network in tests, all model calls through `grok_cli` (headless `grok -p`, `--tools` allowlist), tests green after each phase.
 
+Status: Phase 1A done. Phase 1B done. Phase 1C done. Phase 2 done. Phase 3 done. Phase 4 done.
+
 ## Phase 1A — find: look where the real discussion is (problem: results were mostly title-only bot posts, max 17 likes)
+Status: done. Items 1–4 below are in `radar_config.json`, the find prompt, the item schema, and `find_cmd.py`.
 Evidence from a survey of X (Dec 2026): high-engagement paper posts often put the link at the end of a long post
 (truncated in search results), in the author's own reply, or point to alphaxiv.org / huggingface.co/papers / lab blogs;
 `url:arxiv.org` search returns mostly RSS bots with 0–1 likes.
@@ -33,11 +36,13 @@ Evidence from a survey of X (Dec 2026): high-engagement paper posts often put th
    Note in README that counts come from Grok's X search tool output, not from the X API.
 
 ## Phase 1B — draft: no verdict for posts without a claim (problem: a title-only post was judged "overstated")
+Status: done. `no_claim` skips the quote check, and render shows "No checkable claim in the post."
 - Add verdict `no_claim` to the enum and VERDICTS. Prompt rule: if the post only restates the title/abstract or makes no
   checkable claim, verdict = no_claim, quote = "", section = "". verify must skip quote checks for no_claim.
 - render: show "No checkable claim in the post." for no_claim.
 
 ## Phase 1C — draft: long papers (problem: 87-section paper took 9 min 10 s and hit the 300 s timeout once)
+Status: done. Section selection, the 60000-character budget, the timeout formula below, and the slug cut are in place.
 - Section selection by default: Abstract, sections whose heading or number matches intro(1)/method/approach/results/
   experiments/evaluation/discussion/limitation(s)/conclusion, plus any section whose text contains the post claim's key numbers.
   Skip References, Acknowledgments, Appendix* unless `--full`.
@@ -47,6 +52,7 @@ Evidence from a survey of X (Dec 2026): high-engagement paper posts often put th
 - Fix slug: cut at a word boundary, max 60 chars, no trailing hyphen.
 
 ## Phase 2 — verify: does the quote support the claim? (problem: verify only checks the quote exists; a table caption passed as a "limitation")
+Status: done. `check` writes `semantic` into `verify.json`, and render refuses on `does_not_support` or a limitation with `is_author_limitation` false unless `--allow-fail`. The model is not hardcoded: `-m` is passed only when `RADAR_CHECK_MODEL` is set. A `post_check` item is judged against the verdict and its explanation. `verify` keeps the semantic block when a hash of the draft's claims and quotes still matches.
 - New `check` step after deterministic verify (also callable as `python -m x_paper_radar check ID`):
   one grok call (model `grok-4.7-build-fast` if available, fallback default) with all claim/quote pairs, schema
   `{items:[{kind,index,support:"supports"|"partial"|"does_not_support", is_author_limitation:bool|null, reason}]}`
@@ -56,6 +62,7 @@ Evidence from a survey of X (Dec 2026): high-engagement paper posts often put th
 - Tests with fake grok responses.
 
 ## Phase 3 — trace: how a key term travels (WORD CHECK mode)
+Status: done. Definition quotes are checked with verify. Spread rows from the model stay `verified: false`. A model `paper_abstract` row is dropped and rebuilt from `paper.json` (date, URL, first abstract sentence that contains the term), then checked with verify. An `author` row is `author_confirmed` only when its URL is an x.com status the model returned; otherwise the stage is shown as `author (unconfirmed)`. `trace ID --term T --reprocess` reapplies that step and does not call grok.
 `python -m x_paper_radar trace ID --term "pain" [--lang ko]`
 - Paper side (deterministic + model): find sentences in paper sections containing the term (case-insensitive, word match);
   ask grok to pick up to 3 that DEFINE or QUALIFY the term (with section). Verify these quotes deterministically like verify.
@@ -68,6 +75,7 @@ Evidence from a survey of X (Dec 2026): high-engagement paper posts often put th
   definitions first. Render into the explainer when present.
 
 ## Phase 4 — README and examples
+Status: done. `README.md` has the pitch, both flowcharts, the quick start, the Grok Build notes, links to the four folders in `examples/`, the checks-caught list, the measured cost table, and the limitations. The Korean explainer text stays in those example files.
 - README: one-paragraph pitch; mermaid flow (find → fetch → draft → verify → check → render, and trace); how Grok Build is used
   (headless CLI, X search tools, allowlist of tools); example outputs (link the two examples + a trace example);
   "What the verifier caught" (v1 run: `1.53\times` vs `1.53×` false FAIL → normalizer fix; a title-only post judged overstated → no_claim);

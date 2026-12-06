@@ -1,19 +1,51 @@
 # x-paper-radar
 
-Find AI papers that people are discussing on X, read the paper, and draft a short explainer.
-Every quote in the draft is checked against the paper text.
-A quote that is not in the cited section fails verification, and render stops.
+x-paper-radar finds AI papers people are talking about on X, drafts a Korean explainer, and refuses to publish unless every quote is found verbatim in the paper and a second Grok pass agrees each quote supports its claim. A separate `trace` mode shows how a key term changes from the paper to posts and headlines.
 
-Posts on X often overstate what a paper shows.
-This tool puts the post's claim next to the paper and keeps the quote only when the paper contains it.
+## Pipeline
+
+```mermaid
+flowchart LR
+  find --> fetch --> draft --> verifyNode["verify (deterministic)"] --> checkNode["check (semantic, Grok)"] --> render
+```
+
+`draft` runs `verify`, then `check`. `render` writes the page only when both passed, unless you pass `--allow-fail`.
+
+```mermaid
+flowchart LR
+  trace --> defineNode["define (paper quotes, verified)"]
+  trace --> spreadNode["spread (X and web, unverified)"]
+```
+
+`define` picks up to three sentences that define or qualify the term and checks each quote with the same section match as `verify`. `spread` asks for X search and web search. Those rows stay `verified: false`. A `paper_abstract` row is then rebuilt from `paper.json`, not from the model date.
+
+## Quick start
+
+Python 3.11 or newer. The standard library only. No pip install.
+
+The binary is `grok` on `PATH`, or the path in `RADAR_GROK_BIN`. On this account the unified build cannot search X, so point the variable at the native binary:
+
+```bash
+export PYTHONPATH=src
+export RADAR_GROK_BIN="$HOME/.grok/downloads/grok-1.0.104-macos-aarch64"
+python3 -m x_paper_radar find --hours 48 --limit 10 --topic "LLM agents"
+python3 -m x_paper_radar fetch 2610.17184
+python3 -m x_paper_radar draft 2610.17184 --lang ko
+python3 -m x_paper_radar verify 2610.17184
+python3 -m x_paper_radar check 2610.17184
+python3 -m x_paper_radar trace 2609.16247 --term "pain" --lang ko
+python3 -m x_paper_radar render 2610.17184 --out out
+```
+
+`trace ID --term T --reprocess` rewrites `papers/ID/trace.json` from the saved file and `paper.json`. It does not call grok.
+
+`find` reads `radar_config.json`. `fetch` requests the arXiv abstract page and the HTML full text, one request per second. Like and repost counts in `find` come from Grok's X search tool output, not from the X API.
 
 ## How Grok Build is used
 
-Model work goes through the local Grok Build CLI in headless mode.
-No xAI API key is used.
-The binary is `grok` on `PATH`, or the path in `RADAR_GROK_BIN`.
-The child process sets `GROK_UPDATE_CHANNEL=stable` when that variable is not already set.
-That stops the installed `grok` from switching itself to the unified build.
+The codebase was written by Grok Build (`grok-4.7-build`) in a terminal session. A reviewer, another AI agent, wrote the phase specs and reviewed the diffs and the real runs.
+
+The pipeline calls the `grok` CLI headless. The child sets `GROK_UPDATE_CHANNEL=stable` when that variable is not already set. Each prompt call uses this tool policy:
 
 ```text
 <bin> -p <prompt> --output-format json --json-schema <schema> \
@@ -23,127 +55,51 @@ That stops the installed `grok` from switching itself to the unified build.
   --no-subagents
 ```
 
-This deny-by-default policy was tested on the native binary grok 1.0.104.
-X search and `web_search` ran.
-`read_file`, `list_dir`, shell, and `search_replace` were denied.
+The policy is deny-by-default. `--permission-mode dontAsk` lets an allowed tool run without a prompt. `--no-subagents` blocks subagents. A deny rule still blocks that tool when both `--allow` and `--deny` match. The native binary does not receive `--tools`. A unified binary adds `--tools XSearch,WebSearch,WebFetch`. If the CLI reports that unknown tool names leave other tools available (`stay available` on stderr), this tool raises and discards the output.
 
-`--permission-mode dontAsk` lets an allowed tool run without a prompt.
-Under that mode, `web_fetch` was cancelled because `WebFetch` was not pre-approved, and the model answered with narration.
-`--allow WebFetch` and `--allow WebSearch` pre-approve those two tools.
-The five `--deny` rules are `Bash`, `Read`, `Edit`, `Grep`, and `MCPTool(*)`.
-A deny rule still blocks that tool when both `--allow` and `--deny` match.
-`--no-subagents` blocks subagents.
-`--always-approve` is not used.
-If stderr contains `stay available`, this tool raises and discards the output.
+In v1 the command passed tool names the CLI did not recognize, together with auto-approve. The CLI then left other tools available. No harm was observed. v2 uses the deny list above and fails closed on that warning.
 
-The native binary does not receive `--tools`.
-On grok 1.0.104, `x_keyword_search`, `x_semantic_search`, `x_thread_fetch`, `x_user_search`, `open_page`, and `open_page_with_find` each print `names no tool, so other tools stay available`.
-Only `web_search` and `web_fetch` are recognized names.
-Passing `--tools` also sends X search through `use_tool`, and `--deny MCPTool(*)` then blocks that call.
-A native version (no `[unified]`, and not starting with `grok 2.`) is started with the deny rules and no `--tools` flag.
+On the unified grok build 2.0.13, X search was not available for this account. Set `RADAR_GROK_BIN` to the native 1.0.104 binary. That binary searches X and reports `total_cost_usd`.
 
-A unified binary adds `--tools XSearch,WebSearch,WebFetch`.
-Unified means the version text contains `[unified]`, or the text starts with `grok 2.`.
+## Examples
 
-The unified build's X search can answer `X search is not available for this account`.
-The native binary `~/.grok/downloads/grok-1.0.104-macos-aarch64` with `GROK_UPDATE_CHANNEL=stable` searches X and reports `total_cost_usd`.
-Set `RADAR_GROK_BIN` to that path when the `grok` on `PATH` is the unified build.
+The pages below are the rendered output. The Korean explainer text stays in those files.
 
-Each call parses the JSON field `result` (a string).
-On this binary the result text often starts with a narration line before the JSON.
-After a markdown fence is removed, parsing keeps the last top-level JSON object or array.
-If parsing still fails, the raw stdout is written to `runs/<date>/raw_<kind>_<HHMMSS>.json` and that path is printed.
-The call appends `binary`, `version`, and `total_cost_usd` to `runs/<date>/grok_log.jsonl`.
-`total_cost_usd` is null when Grok does not report a complete cost.
-Like and repost counts come from Grok's X search tool output, not from the X API.
+| Example | Paper | What the run shows | Page |
+| --- | --- | --- | --- |
+| DuoDiscover | 2610.17184 | verdict `overstated` | [index.md](examples/duodiscover-scaling-autonomous-discovery-beyond-the/index.md) |
+| Fantastic ML | 2612.03329 | verdict `no_claim` | [index.md](examples/fantastic-ml-discoveries-and-where-to-find-them-expert/index.md) |
+| Pain Axis | 2609.16247 | trace for `pain` | [index.md](examples/the-pain-axis-llms-represent-self-directed-harm-and-act-on/index.md) |
+| Cache engineering | 2610.28577 | v1 example | [index.md](examples/cache-engineering-for-agents/index.md) |
 
-Tests set `RADAR_FAKE_GROK=1`.
-The fake reader loads canned CLI output from `tests/fixtures/` and does not touch the network.
-One retry runs when the CLI output is not JSON, or when `result` is not a string.
+## What the checks caught during development
 
-## Requirements
+- A `1.53\times` LaTeX token caused a false FAIL. Quote normalisation now treats that token as `1.53×`.
+- A title-only post was judged `overstated`. The verdict is now `no_claim`, and render says "No checkable claim in the post."
+- Two sections both named Results caused a false FAIL. Verify now checks every section that matches the label.
+- The semantic check for `post_check` compared the quote with the post. It now compares the quote with the verdict and its explanation.
+- Running `verify` alone dropped the semantic results. Verify keeps that block when a hash of the draft's claims and quotes still matches.
+- A model-made abstract date in a trace said 2026-11-03. `paper.json` says 2026-09-14. The abstract row is now built from the paper file.
+- An `author` row pointed at a third-party blog. That stage is now shown as `author (unconfirmed)` unless the URL is an x.com status the model returned.
 
-Python 3.11 or newer. The standard library only. No pip install.
+## Measured cost and time
 
-Run commands from this folder:
+`total_cost_usd` is the API-equivalent figure the CLI reports. On a subscription this is usage, not a charge.
 
-```bash
-export PYTHONPATH=src
-python3 -m x_paper_radar find --hours 48 --limit 10 --topic "LLM agents"
-python3 -m x_paper_radar fetch 2401.12345
-python3 -m x_paper_radar draft 2401.12345 --lang ko
-python3 -m x_paper_radar verify 2401.12345
-python3 -m x_paper_radar check 2401.12345
-python3 -m x_paper_radar trace 2401.12345 --term "pain" --lang ko
-python3 -m x_paper_radar render 2401.12345 --out out
-```
+| Step | total_cost_usd | Time |
+| --- | --- | --- |
+| find | 1.17–1.78 | 2.8–4.2 min |
+| draft | 0.13 | 2–3.3 min |
+| check | 0.08–0.14 each | not recorded |
+| trace | 1.01 (define 0.06 + spread 0.94) | 3.2 min |
 
-`find` reads `radar_config.json`. Pass `--config PATH` to use another file.
-`draft` keeps a 60000-character budget (`--max-chars`). It sends the abstract, introduction, method, results, and the other core sections, and it skips references, acknowledgments, and appendices unless you pass `--full`.
-`draft` runs `verify`, then `check`.
-`check` asks whether a result or limitation quote supports its claim, and whether a limitation quote is the authors stating a limitation.
-For a post check, it asks whether the quote supports the verdict and its explanation. An overstated verdict is supported when the quote shows that the paper says less than the post.
-A `no_claim` verdict with an empty quote is not sent to the model. Its support is `n/a`.
-It writes `semantic` into `verify.json`, with a sha256 of the draft's claims and quotes.
-`verify` keeps that block when the hash still matches, and drops it when the draft's claims or quotes changed.
-`render` prints `Semantic check not run` and adds that note to `index.md` when the block is missing or stale.
-When the block matches, the verification section lists each item's support and author_limitation.
-Set `RADAR_CHECK_MODEL` to pass `-m` for that call. When the variable is unset, the command has no `-m` flag.
-A post that only restates the title, or states no checkable claim, gets verdict `no_claim`. Render then says "No checkable claim in the post."
-`render` exits 1 when verification has a FAIL, when any semantic item is `does_not_support`, or when a limitation has `is_author_limitation` false, unless you pass `--allow-fail`.
-That flag adds a warning block at the top of `index.md`.
-`trace` finds sentences that contain the term, asks for up to three that define or qualify it, and checks those quotes with the same section match as `verify`.
-The spread call asks for X search and web search, and for a verbatim phrase and URL. Rows from that call are stored with `verified: false`. An x.com status URL is kept as returned, including its query string.
-After that call, a model row with stage `paper_abstract` is dropped. The replacement uses `paper.json`: its date, its URL, and the first abstract sentence that contains the term. That sentence is checked with the same quote match as `verify`.
-A row with stage `author` has `author_confirmed: true` only when its URL is an x.com status the model returned. Any other author row is stored with `author_confirmed: false` and shown as `author (unconfirmed)`.
-`trace ID --term T --reprocess` applies that normalization to the existing `trace.json` and does not call grok.
-It writes `papers/<id>/trace.json` and `trace.md`.
-When `trace.json` is present, `render` adds a "How the word travelled" section.
-When `draft.json` is absent and `trace.json` is present, `render` writes only that trace page.
+## Limitations
 
-`fetch` requests `https://arxiv.org/abs/<id>` and `https://arxiv.org/html/<id>` at one request per second.
-The User-Agent includes the project name `x-paper-radar`.
-
-## Example output
-
-`find` prints a table and writes `runs/<date>/candidates.json`:
-
-```text
-score  handle  likes  fetchable  has_claim  claim
------  ------  -----  ---------  ---------  -------------------
-400    ada     400    yes        yes        We solved agents.
-320    edsger  320    yes        yes        The bound is tight.
-```
-
-`render` writes `<out>/<slug>/index.md`:
-
-```markdown
----
-title: "Widget Models"
-summary: "이 논문은 위젯 모델을 다룹니다."
-date: "2024-01-15"
-draft: true
-source_paper: "https://arxiv.org/abs/2401.00001"
-source_post: "https://x.com/ada/status/1"
----
-
-## 한 줄 요약
-
-## 핵심 질문
-
-## 방법
-
-## 결과
-
-## 한계
-
-## X 글 주장 vs 논문
-
-## 검증 결과
-```
-
-Quotes in 결과 and 한계 stay in the paper's language and carry a section number.
-Explanations follow `--lang` (`ko` by default).
+- Like counts and dates come from Grok tool output. A sample was spot-checked on X, and the checked values matched.
+- Trace spread rows are `verified: false`. The abstract row and the paper-side definitions are the rows the code checks.
+- The semantic check is a model judgment.
+- Paper full text comes from arXiv HTML only. When that HTML is missing, fetch keeps the abstract and sets `fulltext_available` to false.
+- This is not legal or medical advice.
 
 ## Tests
 
@@ -151,16 +107,7 @@ Explanations follow `--lang` (`ko` by default).
 PYTHONPATH=src python3 -m unittest
 ```
 
-The tests do not call X or arXiv.
-
-## Limitations
-
-- X search only returns what Grok's X search tools return. Many posts are missing.
-- Like and repost counts come from that tool output, not from the X API.
-- arXiv HTML is not published for every paper. The tool then keeps the abstract only and sets `fulltext_available` to false.
-- The model can still misread a section. The verify step is deterministic and does not call a model. Render refuses a draft that has a failed quote.
-- Deduping uses the full arXiv id string. `2401.12345` and `2401.12345v2` stay as two rows.
-- The tool never posts to X, never logs in, and writes only `runs/`, `papers/`, and the directory you pass to `--out`.
+Tests set `RADAR_FAKE_GROK=1`. They do not call X, arXiv, or the grok CLI.
 
 ## License
 
