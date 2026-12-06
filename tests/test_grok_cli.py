@@ -7,7 +7,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from x_paper_radar.grok_cli import (
-    NATIVE_TOOLS,
+    DENY_RULES,
     UNIFIED_TOOLS,
     GrokCLIError,
     complete,
@@ -135,7 +135,7 @@ class GrokCliTests(RootCase):
         self.assertEqual(call.result, "ok")
         self.assertEqual(call.total_cost_usd, 0.0)
         self.assertFalse(call.retried)
-        self._assert_locked_argv(command, NATIVE_TOOLS)
+        self._assert_locked_argv(command, ())
         log_path = self.root / "runs" / date.today().isoformat() / "grok_log.jsonl"
         line = json.loads(log_path.read_text(encoding="utf-8").splitlines()[0])
         self.assertEqual(line["total_cost_usd"], 0.0)
@@ -143,7 +143,7 @@ class GrokCliTests(RootCase):
         self.assertEqual(line["version"], "grok 1.0.104")
         self.assertEqual(calls[-1]["env"]["GROK_UPDATE_CHANNEL"], "stable")
 
-    def test_real_argv_allowlists_search_and_web_tools_only(self) -> None:
+    def test_native_argv_denies_shell_files_and_mcp_without_tools(self) -> None:
         calls = []
 
         def fake_run(command, **kwargs):
@@ -159,22 +159,23 @@ class GrokCliTests(RootCase):
 
         with patch("x_paper_radar.grok_cli.subprocess.run", side_effect=fake_run):
             complete("hello", timeout=12, kind="parse")
-        self._assert_locked_argv(calls[-1], NATIVE_TOOLS)
+        self._assert_locked_argv(calls[-1], ())
 
     def test_version_flavor_picks_one_tool_set(self) -> None:
         self.assertFalse(is_unified_build("grok 1.0.104"))
         self.assertTrue(is_unified_build("grok 2.0.13"))
         self.assertTrue(is_unified_build("grok 1.0.0 [unified]"))
-        self.assertEqual(tools_for_version("grok 1.0.104"), NATIVE_TOOLS)
+        self.assertEqual(tools_for_version("grok 1.0.104"), ())
         self.assertEqual(tools_for_version("grok 2.0.13 [unified]"), UNIFIED_TOOLS)
         native = self._run_flavor("grok 1.0.104\n")
         unified = self._run_flavor("grok 2.0.13 [unified]\n")
         prefixed = self._run_flavor("grok 2.0.13\n")
-        self._assert_locked_argv(native, NATIVE_TOOLS)
+        self._assert_locked_argv(native, ())
         self._assert_locked_argv(unified, UNIFIED_TOOLS)
         self._assert_locked_argv(prefixed, UNIFIED_TOOLS)
-        self.assertNotIn("XSearch", ",".join(native))
-        self.assertNotIn("x_keyword_search", ",".join(unified))
+        self.assertNotIn("--tools", native)
+        self.assertNotIn("x_keyword_search", " ".join(native))
+        self.assertNotIn("x_keyword_search", " ".join(unified))
 
     def test_binary_and_update_channel_come_from_the_environment(self) -> None:
         os.environ["RADAR_GROK_BIN"] = "/opt/grok-native"
@@ -268,16 +269,17 @@ class GrokCliTests(RootCase):
 
     def _assert_locked_argv(self, command: list[str], tools: tuple[str, ...]) -> None:
         self.assertEqual(command[command.index("--permission-mode") + 1], "dontAsk")
-        self.assertEqual(command[command.index("--deny") + 1], "MCPTool(*)")
+        denies = [command[index + 1] for index, part in enumerate(command) if part == "--deny"]
+        self.assertEqual(denies, list(DENY_RULES))
+        self.assertEqual(
+            list(DENY_RULES),
+            ["Bash", "Read", "Edit", "Grep", "MCPTool(*)"],
+        )
         self.assertIn("--no-subagents", command)
         self.assertNotIn("--always-approve", command)
-        self.assertEqual(command.count("--tools"), 1)
-        self.assertEqual(command[command.index("--tools") + 1], ",".join(tools))
-        blob = " ".join(command)
-        for name in (
-            "write",
-            "search_replace",
-            "run_terminal_cmd",
-            "run_terminal_command",
-        ):
-            self.assertNotIn(name, blob)
+        if tools:
+            self.assertEqual(command.count("--tools"), 1)
+            self.assertEqual(command[command.index("--tools") + 1], ",".join(tools))
+        else:
+            self.assertNotIn("--tools", command)
+            self.assertEqual(command.count("--tools"), 0)

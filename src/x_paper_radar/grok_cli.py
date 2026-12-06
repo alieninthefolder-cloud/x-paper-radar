@@ -9,22 +9,18 @@ from x_paper_radar.paths import runs_dir
 
 DEFAULT_TIMEOUT_SECONDS = 300.0
 
-NATIVE_TOOLS = (
-    "x_keyword_search",
-    "x_semantic_search",
-    "x_thread_fetch",
-    "x_user_search",
-    "web_search",
-    "web_fetch",
-    "open_page",
-    "open_page_with_find",
-)
 UNIFIED_TOOLS = (
     "XSearch",
     "WebSearch",
     "WebFetch",
 )
-GROK_TOOL_ALLOWLIST = NATIVE_TOOLS
+DENY_RULES = (
+    "Bash",
+    "Read",
+    "Edit",
+    "Grep",
+    "MCPTool(*)",
+)
 
 _script_path: str | None = None
 _script_index = 0
@@ -144,7 +140,7 @@ def is_unified_build(version_text: str) -> bool:
 def tools_for_version(version_text: str) -> tuple[str, ...]:
     if is_unified_build(version_text):
         return UNIFIED_TOOLS
-    return NATIVE_TOOLS
+    return ()
 
 
 def build_grok_command(
@@ -161,12 +157,12 @@ def build_grok_command(
         "json",
         "--permission-mode",
         "dontAsk",
-        "--deny",
-        "MCPTool(*)",
-        "--no-subagents",
-        "--tools",
-        ",".join(tools),
     ]
+    for rule in DENY_RULES:
+        command.extend(["--deny", rule])
+    command.append("--no-subagents")
+    if tools:
+        command.extend(["--tools", ",".join(tools)])
     if schema is not None:
         command.extend(["--json-schema", json.dumps(schema, ensure_ascii=False)])
     return command

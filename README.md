@@ -17,19 +17,28 @@ That stops the installed `grok` from switching itself to the unified build.
 
 ```text
 <bin> -p <prompt> --output-format json --json-schema <schema> \
-  --permission-mode dontAsk --deny 'MCPTool(*)' --no-subagents --tools <allowlist>
+  --permission-mode dontAsk \
+  --deny Bash --deny Read --deny Edit --deny Grep --deny 'MCPTool(*)' \
+  --no-subagents
 ```
 
-`--permission-mode dontAsk` lets the headless run call an allowlisted tool without a prompt.
-`--deny 'MCPTool(*)'` blocks MCP tools.
+This deny-by-default policy was tested on the native binary grok 1.0.104.
+X search and `web_search` ran.
+`read_file`, `list_dir`, shell, and `search_replace` were denied.
+
+`--permission-mode dontAsk` lets an allowed tool run without a prompt.
+The five `--deny` rules are `Bash`, `Read`, `Edit`, `Grep`, and `MCPTool(*)`.
 `--no-subagents` blocks subagents.
 `--always-approve` is not used.
-On the unified build, an unknown `--tools` list prints `names no tool, so other tools stay available`, and `--always-approve` then leaves shell, file writes, and MCP tools available.
 If stderr contains `stay available`, this tool raises and discards the output.
 
-The process reads `<bin> --version` and passes one tool list.
-A native binary gets `x_keyword_search`, `x_semantic_search`, `x_thread_fetch`, `x_user_search`, `web_search`, `web_fetch`, `open_page`, and `open_page_with_find`.
-A unified binary gets `XSearch`, `WebSearch`, and `WebFetch`.
+The native binary does not receive `--tools`.
+On grok 1.0.104, `x_keyword_search`, `x_semantic_search`, `x_thread_fetch`, `x_user_search`, `open_page`, and `open_page_with_find` each print `names no tool, so other tools stay available`.
+Only `web_search` and `web_fetch` are recognized names.
+Passing `--tools` also sends X search through `use_tool`, and `--deny MCPTool(*)` then blocks that call.
+A native version (no `[unified]`, and not starting with `grok 2.`) is started with the deny rules and no `--tools` flag.
+
+A unified binary adds `--tools XSearch,WebSearch,WebFetch`.
 Unified means the version text contains `[unified]`, or the text starts with `grok 2.`.
 
 The unified build's X search can answer `X search is not available for this account`.
