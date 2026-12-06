@@ -78,6 +78,7 @@ class RenderTests(RootCase):
         text = (out / "widget-models" / "index.md").read_text(encoding="utf-8")
         self.assertNotIn("WARNING", text)
         self.assertIn("Semantic check not run", text)
+        self.assertNotIn("How the word travelled", text)
         for heading in (
             "한 줄 요약",
             "핵심 질문",

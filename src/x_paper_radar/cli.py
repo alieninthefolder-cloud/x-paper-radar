@@ -7,6 +7,7 @@ from x_paper_radar.fetch_cmd import run_fetch
 from x_paper_radar.find_cmd import run_find
 from x_paper_radar.grok_cli import GrokCLIError
 from x_paper_radar.render_cmd import run_render
+from x_paper_radar.trace_cmd import run_trace
 from x_paper_radar.verify_cmd import run_verify
 
 
@@ -50,6 +51,12 @@ def main(argv: list[str] | None = None) -> int:
     check = sub.add_parser("check", help="judge whether each quote supports its claim")
     check.add_argument("arxiv_id")
     check.set_defaults(func=lambda args: run_check(args.arxiv_id))
+
+    trace = sub.add_parser("trace", help="trace how a term travels from the paper")
+    trace.add_argument("arxiv_id")
+    trace.add_argument("--term", required=True)
+    trace.add_argument("--lang", choices=["ko", "en"], default="ko")
+    trace.set_defaults(func=lambda args: run_trace(args.arxiv_id, args.term, args.lang))
 
     render = sub.add_parser("render", help="write index.md for a verified draft")
     render.add_argument("arxiv_id")

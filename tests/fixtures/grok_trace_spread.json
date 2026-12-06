@@ -1,0 +1,5 @@
+{
+  "type": "result",
+  "result": "{\"items\":[{\"stage\":\"viral_post\",\"source\":\"Ada\",\"date\":\"2026-02-01\",\"url\":\"https://x.com/ada/status/99?s=20\",\"phrase\":\"\\\"pain\\\" is solved\",\"quotes_around_term\":true,\"shift\":\"The post treats the term as a solved problem.\",\"verified\":true},{\"stage\":\"news\",\"source\":\"Daily\",\"date\":\"2026-02-02\",\"url\":\"https://example.com/pain\",\"phrase\":\"Pain, the paper says, is gone.\",\"quotes_around_term\":false,\"shift\":\"The headline drops the measurement.\"}]}",
+  "total_cost_usd": 0.02
+}

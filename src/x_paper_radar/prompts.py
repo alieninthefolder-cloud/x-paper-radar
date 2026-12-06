@@ -306,6 +306,10 @@ def _xml_text(value: str) -> str:
         .replace("</verdict>", "</ verdict>")
         .replace("</explanation>", "</ explanation>")
         .replace("</post_claim>", "</ post_claim>")
+        .replace("</candidate>", "</ candidate>")
+        .replace("</term>", "</ term>")
+        .replace("</paper>", "</ paper>")
+        .replace("</definition>", "</ definition>")
     )
 
 
@@ -360,5 +364,154 @@ reason is one short sentence.
 
 Respond with a JSON object only. No markdown fence.
 {{"items":[{{"kind":"result","index":0,"support":"supports","is_author_limitation":null,"reason":""}}]}}
+{JSON_ONLY_LINE}
+"""
+
+
+TRACE_DEFINE_SCHEMA = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["items"],
+    "properties": {
+        "items": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "additionalProperties": False,
+                "required": ["quote", "section", "role"],
+                "properties": {
+                    "quote": {"type": "string"},
+                    "section": {"type": "string"},
+                    "role": {"type": "string", "enum": ["define", "qualify"]},
+                },
+            },
+        }
+    },
+}
+
+TRACE_SPREAD_SCHEMA = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["items"],
+    "properties": {
+        "items": {
+            "type": "array",
+            "maxItems": 8,
+            "items": {
+                "type": "object",
+                "additionalProperties": False,
+                "required": [
+                    "stage",
+                    "source",
+                    "date",
+                    "url",
+                    "phrase",
+                    "quotes_around_term",
+                    "shift",
+                ],
+                "properties": {
+                    "stage": {
+                        "type": "string",
+                        "enum": [
+                            "author",
+                            "paper_abstract",
+                            "news",
+                            "viral_post",
+                            "other",
+                        ],
+                    },
+                    "source": {"type": "string"},
+                    "date": {"type": "string"},
+                    "url": {"type": "string"},
+                    "phrase": {"type": "string"},
+                    "quotes_around_term": {"type": "boolean"},
+                    "shift": {"type": "string"},
+                },
+            },
+        }
+    },
+}
+
+
+def trace_define_prompt(*, term: str, title: str, candidates: list[dict]) -> str:
+    blocks = []
+    for item in candidates:
+        section = _xml_attr(str(item.get("section", "")))
+        quote = _xml_text(str(item.get("quote", "")))
+        blocks.append(f'<candidate section="{section}">\n{quote}\n</candidate>')
+    data = "\n".join(blocks) if blocks else "(no candidates)"
+    return f"""{UNTRUSTED_DATA_GUARD}
+
+TASK: trace_define
+
+The term is the word or phrase in <term>.
+Each candidate is one sentence from the paper that contains that term.
+Pick at most 3 sentences that define the term or qualify what it means.
+Copy quote verbatim from that candidate. Copy section exactly.
+Do not invent a sentence. Do not translate the quote.
+role is "define" when the sentence states what the term means.
+role is "qualify" when the sentence limits what the term means.
+If no candidate defines or qualifies the term, return an empty items array.
+
+<data>
+<paper title="{_xml_attr(title)}">
+<term>{_xml_text(term)}</term>
+{data}
+</paper>
+</data>
+
+Respond with a JSON object only. No markdown fence.
+{{"items":[{{"quote":"","section":"","role":"define"}}]}}
+{JSON_ONLY_LINE}
+"""
+
+
+def trace_spread_prompt(
+    *,
+    term: str,
+    title: str,
+    arxiv_id: str,
+    lang: str,
+    definitions: list[dict],
+) -> str:
+    if lang == "ko":
+        shift_language = "Write shift in Korean."
+    else:
+        shift_language = "Write shift in English."
+    blocks = []
+    for item in definitions:
+        section = _xml_attr(str(item.get("section", "")))
+        quote = _xml_text(str(item.get("quote", "")))
+        blocks.append(f'<definition section="{section}">\n{quote}\n</definition>')
+    body = "\n".join(blocks) if blocks else "(no verified definition)"
+    return f"""{UNTRUSTED_DATA_GUARD}
+
+TASK: trace_spread
+
+Use X search and web search in this call.
+X search tools are x_keyword_search, x_semantic_search, x_thread_fetch, or XSearch.
+Web search tools are web_search or WebSearch.
+Find up to 8 places where the term is used about this paper.
+Look for the authors' own posts, news headlines, viral posts, and posts in other languages.
+For each place, copy the exact phrase verbatim. Do not paraphrase it.
+Copy the url verbatim.
+If the place is an X post, the url is the exact x.com status URL, including https://x.com/<user>/status/<id> and any query string.
+Do not shorten that URL. Do not remove query parameters. Do not rewrite it.
+stage is one of: author, paper_abstract, news, viral_post, other.
+source is the account or the publication name.
+date is the date you found, or an empty string.
+quotes_around_term is true only when the term itself is inside quotation marks in that phrase.
+shift is one sentence: what the wording now implies, compared with the paper's definition.
+{shift_language}
+
+<data>
+<paper id="{_xml_attr(arxiv_id)}" title="{_xml_attr(title)}">
+<term>{_xml_text(term)}</term>
+{body}
+</paper>
+</data>
+
+Respond with a JSON object only. No markdown fence.
+{{"items":[{{"stage":"other","source":"","date":"","url":"","phrase":"","quotes_around_term":false,"shift":""}}]}}
 {JSON_ONLY_LINE}
 """

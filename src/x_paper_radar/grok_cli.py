@@ -234,6 +234,10 @@ def _fake_stdout(prompt: str) -> str:
         name = "grok_draft.json"
     elif "TASK: check" in prompt:
         name = "grok_check.json"
+    elif "TASK: trace_define" in prompt:
+        name = "grok_trace_define.json"
+    elif "TASK: trace_spread" in prompt:
+        name = "grok_trace_spread.json"
     else:
         name = "grok_default.json"
     return (fixtures_dir() / name).read_text(encoding="utf-8")

@@ -74,6 +74,7 @@ python3 -m x_paper_radar fetch 2401.12345
 python3 -m x_paper_radar draft 2401.12345 --lang ko
 python3 -m x_paper_radar verify 2401.12345
 python3 -m x_paper_radar check 2401.12345
+python3 -m x_paper_radar trace 2401.12345 --term "pain" --lang ko
 python3 -m x_paper_radar render 2401.12345 --out out
 ```
 
@@ -91,6 +92,11 @@ Set `RADAR_CHECK_MODEL` to pass `-m` for that call. When the variable is unset, 
 A post that only restates the title, or states no checkable claim, gets verdict `no_claim`. Render then says "No checkable claim in the post."
 `render` exits 1 when verification has a FAIL, when any semantic item is `does_not_support`, or when a limitation has `is_author_limitation` false, unless you pass `--allow-fail`.
 That flag adds a warning block at the top of `index.md`.
+`trace` finds sentences that contain the term, asks for up to three that define or qualify it, and checks those quotes with the same section match as `verify`.
+The spread call asks for X search and web search, and for a verbatim phrase and URL. Each spread item is stored with `verified: false`. An x.com status URL is kept as returned, including its query string.
+It writes `papers/<id>/trace.json` and `trace.md`.
+When `trace.json` is present, `render` adds a "How the word travelled" section.
+When `draft.json` is absent and `trace.json` is present, `render` writes only that trace page.
 
 `fetch` requests `https://arxiv.org/abs/<id>` and `https://arxiv.org/html/<id>` at one request per second.
 The User-Agent includes the project name `x-paper-radar`.
