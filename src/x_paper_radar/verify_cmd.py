@@ -9,35 +9,37 @@ _NUMBER_IN_CITE = re.compile(r"(\d+(?:\.\d+)*)")
 _APPENDIX_IN_CITE = re.compile(r"\b([A-Z](?:\.\d+)+)\b")
 
 
-def find_section(sections: list[dict], cited: str) -> dict | None:
+def find_sections(sections: list[dict], cited: str) -> list[dict]:
     label = cited.strip()
     if not label:
-        return None
-    for section in sections:
-        number = str(section.get("number", ""))
-        if number and number == label:
-            return section
+        return []
     folded = label.casefold()
-    for section in sections:
-        if str(section.get("heading", "")).casefold() == folded:
-            return section
-    for section in sections:
-        combined = f"{section.get('number', '')} {section.get('heading', '')}".strip()
-        if combined.casefold() == folded:
-            return section
     number_match = _NUMBER_IN_CITE.search(label)
-    if number_match:
-        number = number_match.group(1)
-        for section in sections:
-            if str(section.get("number", "")) == number:
-                return section
+    embedded_number = number_match.group(1) if number_match else ""
     appendix_match = _APPENDIX_IN_CITE.search(label)
-    if appendix_match:
-        number = appendix_match.group(1)
-        for section in sections:
-            if str(section.get("number", "")) == number:
-                return section
-    return None
+    embedded_appendix = appendix_match.group(1) if appendix_match else ""
+    found: list[dict] = []
+    for section in sections:
+        if not isinstance(section, dict):
+            continue
+        number = str(section.get("number") or "").strip()
+        heading = str(section.get("heading") or "").strip()
+        combined = f"{number} {heading}".strip()
+        if (
+            (number and number == label)
+            or (heading and heading.casefold() == folded)
+            or (combined and combined.casefold() == folded)
+            or (embedded_number and number == embedded_number)
+            or (embedded_appendix and number == embedded_appendix)
+        ):
+            found.append(section)
+    return found
+
+
+def _resolved_section(section: dict) -> str:
+    number = str(section.get("number") or "").strip()
+    heading = str(section.get("heading") or "").strip()
+    return f"{number} {heading}".strip()
 
 
 def iter_quotes(draft: dict):
@@ -107,11 +109,44 @@ def _check_one(sections: list[dict], kind: str, index: int, quote: str, section:
     base = {"kind": kind, "index": index, "section": section, "quote": quote}
     if not quote.strip():
         return {**base, "status": "FAIL", "reason": "empty_quote", "ratio": None}
-    cited = find_section(sections, section)
-    if cited is None:
+    matches = find_sections(sections, section)
+    if not matches:
         return {**base, "status": "FAIL", "reason": "missing_section", "ratio": None}
-    found = match_quote(quote, str(cited.get("text", "")))
-    return {**base, "status": found.status, "reason": found.reason, "ratio": found.ratio}
+    ambiguous = len(matches) > 1
+    best_fail: tuple[dict, object] | None = None
+    for cited in matches:
+        found = match_quote(quote, str(cited.get("text") or ""))
+        if found.status == "PASS":
+            return {
+                **base,
+                "section": _resolved_section(cited),
+                "status": "PASS",
+                "reason": _with_ambiguity(found.reason, ambiguous),
+                "ratio": found.ratio,
+            }
+        if best_fail is None or _ratio_of(found) > _ratio_of(best_fail[1]):
+            best_fail = (cited, found)
+    cited, found = best_fail
+    return {
+        **base,
+        "section": _resolved_section(cited),
+        "status": found.status,
+        "reason": _with_ambiguity(found.reason, ambiguous),
+        "ratio": found.ratio,
+    }
+
+
+def _with_ambiguity(reason: str, ambiguous: bool) -> str:
+    if ambiguous:
+        return f"{reason} ambiguous_label"
+    return reason
+
+
+def _ratio_of(found: object) -> float:
+    ratio = getattr(found, "ratio", None)
+    if isinstance(ratio, (int, float)):
+        return float(ratio)
+    return -1.0
 
 
 def _text(value: object) -> str:

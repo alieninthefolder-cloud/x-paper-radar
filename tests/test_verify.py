@@ -43,6 +43,31 @@ class VerifyTests(RootCase):
         report = verify_draft(_paper(), _draft("Widgets are useful.", "1"))
         self.assertTrue(report["passed"])
         self.assertTrue(all(check["status"] == "PASS" for check in report["checks"]))
+        result = next(check for check in report["checks"] if check["kind"] == "result")
+        self.assertEqual(result["section"], "1 Introduction")
+        self.assertEqual(result["reason"], "exact")
+
+    def test_duplicate_results_heading_uses_the_section_that_contains_the_quote(self) -> None:
+        quote = "The appendix states the bound."
+        paper = _paper()
+        paper["sections"] = [
+            {"number": "1", "heading": "Introduction", "text": "Widgets are useful."},
+            {"number": "2", "heading": "Method", "text": "We train a model."},
+            {"number": "5.2", "heading": "Results", "text": "The main experiment uses another metric."},
+            {"number": "", "heading": "Results", "text": quote},
+        ]
+        report = verify_draft(paper, _draft(quote, "Results"))
+        result = next(check for check in report["checks"] if check["kind"] == "result")
+        self.assertEqual(result["status"], "PASS")
+        self.assertEqual(result["ratio"], 1.0)
+        self.assertEqual(result["section"], "Results")
+        self.assertIn("ambiguous_label", result["reason"])
+        self.assertTrue(report["passed"])
+        numbered = verify_draft(paper, _draft("The main experiment uses another metric.", "5.2"))
+        numbered_result = next(check for check in numbered["checks"] if check["kind"] == "result")
+        self.assertEqual(numbered_result["status"], "PASS")
+        self.assertEqual(numbered_result["section"], "5.2 Results")
+        self.assertNotIn("ambiguous_label", numbered_result["reason"])
 
     def test_fail_on_low_fuzzy_ratio_and_missing_section(self) -> None:
         report = verify_draft(
