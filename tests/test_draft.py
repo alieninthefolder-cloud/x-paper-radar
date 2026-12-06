@@ -58,6 +58,9 @@ class DraftTests(RootCase):
         self.assertIn("Widgets are useful.", korean)
         self.assertIn("no_claim", korean)
         self.assertIn("no_claim", VERDICTS)
+        sentence = "Your final message must be only the JSON object, with no text before or after it."
+        self.assertIn(sentence, korean)
+        self.assertIn(sentence, english)
 
     def test_draft_verifies_fake_grok_output(self) -> None:
         write_json(

@@ -20,6 +20,10 @@ class FindTests(RootCase):
         self.assertIn("TASK: find", prompt)
         self.assertIn("x_keyword_search", prompt)
         self.assertIn("LLM agents", prompt)
+        self.assertIn(
+            "Your final message must be only the JSON object, with no text before or after it.",
+            prompt,
+        )
 
     def test_find_saves_deduped_candidates_from_fake_grok(self) -> None:
         os.environ["RADAR_FAKE_GROK"] = "1"

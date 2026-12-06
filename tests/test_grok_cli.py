@@ -1,18 +1,23 @@
+import io
 import json
 import os
 import subprocess
 import unittest
+from contextlib import redirect_stdout
 from datetime import date
 from pathlib import Path
 from unittest.mock import patch
 
 from x_paper_radar.grok_cli import (
+    ALLOW_RULES,
     DENY_RULES,
     UNIFIED_TOOLS,
     GrokCLIError,
     complete,
     is_unified_build,
+    parse_result_json,
     reset_fake_state,
+    structured_payload,
     tools_for_version,
 )
 
@@ -246,6 +251,61 @@ class GrokCliTests(RootCase):
         self.assertEqual(call.binary, "/tmp/not-executed")
         self.assertIsNone(call.version)
 
+    def test_parse_result_json_keeps_the_last_top_level_value(self) -> None:
+        narrated = 'I opened the t.co links.\n{"items": [{"id": 1}]}'
+        self.assertEqual(parse_result_json(narrated), {"items": [{"id": 1}]})
+        fenced = '```json\n{"ok": true}\n```'
+        self.assertEqual(parse_result_json(fenced), {"ok": True})
+        several = '{"a": 1}\n{"b": {"c": 2}}'
+        self.assertEqual(parse_result_json(several), {"b": {"c": 2}})
+        self.assertEqual(parse_result_json('{"a": 1}\n[2, 3]'), [2, 3])
+
+    def test_result_parse_failure_writes_raw_stdout(self) -> None:
+        os.environ["RADAR_FAKE_GROK"] = "1"
+        envelope = {
+            "result": "WebFetch was cancelled, so I cannot return the posts.",
+            "total_cost_usd": 1.17,
+        }
+        script = self.root / "narration.json"
+        script.write_text(
+            json.dumps({"responses": [envelope]}),
+            encoding="utf-8",
+        )
+        os.environ["RADAR_FAKE_SCRIPT"] = str(script)
+        call = complete("TASK: find", kind="find")
+        captured = io.StringIO()
+        with redirect_stdout(captured):
+            with self.assertRaises(GrokCLIError) as caught:
+                structured_payload(call)
+        self.assertIn("not JSON", str(caught.exception))
+        printed = captured.getvalue().strip()
+        path = Path(printed)
+        self.assertTrue(path.is_file())
+        self.assertRegex(path.name, r"^raw_find_\d{6}\.json$")
+        self.assertEqual(path.parent, self.root / "runs" / date.today().isoformat())
+        self.assertEqual(path.read_text(encoding="utf-8"), call.stdout)
+        saved = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual(saved["result"], envelope["result"])
+        self.assertEqual(saved["total_cost_usd"], 1.17)
+
+    def test_envelope_parse_failure_writes_raw_stdout(self) -> None:
+        os.environ["RADAR_FAKE_GROK"] = "1"
+        script = self.root / "bad.json"
+        script.write_text(
+            json.dumps({"responses": ["nope", "still nope"]}),
+            encoding="utf-8",
+        )
+        os.environ["RADAR_FAKE_SCRIPT"] = str(script)
+        captured = io.StringIO()
+        with redirect_stdout(captured):
+            with self.assertRaises(GrokCLIError):
+                complete("hello", kind="find")
+        path = Path(captured.getvalue().strip())
+        self.assertRegex(path.name, r"^raw_find_\d{6}\.json$")
+        self.assertEqual(path.read_text(encoding="utf-8"), "still nope")
+        log_path = self.root / "runs" / date.today().isoformat() / "grok_log.jsonl"
+        self.assertFalse(log_path.exists())
+
     def _run_flavor(self, version: str) -> list[str]:
         def fake_run(command, **kwargs):
             del kwargs
@@ -283,3 +343,6 @@ class GrokCliTests(RootCase):
         else:
             self.assertNotIn("--tools", command)
             self.assertEqual(command.count("--tools"), 0)
+        allows = [command[index + 1] for index, part in enumerate(command) if part == "--allow"]
+        self.assertEqual(allows, list(ALLOW_RULES))
+        self.assertEqual(list(ALLOW_RULES), ["WebFetch", "WebSearch"])

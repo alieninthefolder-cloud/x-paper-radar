@@ -21,6 +21,10 @@ DENY_RULES = (
     "Grep",
     "MCPTool(*)",
 )
+ALLOW_RULES = (
+    "WebFetch",
+    "WebSearch",
+)
 
 _script_path: str | None = None
 _script_index = 0
@@ -38,6 +42,8 @@ class GrokCall:
     raw: dict
     binary: str = ""
     version: str | None = None
+    stdout: str = ""
+    kind: str = "grok"
 
 
 @dataclass(frozen=True)
@@ -74,13 +80,16 @@ def complete(
     parsed = _parse_envelope(first.stdout)
     binary = first.binary
     version = first.version
+    stdout = first.stdout
     if parsed is None:
         retried = True
         second = _invoke(prompt, schema, timeout)
         parsed = _parse_envelope(second.stdout)
         binary = second.binary
         version = second.version
+        stdout = second.stdout
         if parsed is None:
+            _write_raw_stdout(kind, stdout)
             raise GrokCLIError(
                 "Grok CLI output was not JSON with a string result after one retry"
             )
@@ -92,6 +101,8 @@ def complete(
         raw=raw,
         binary=binary,
         version=version,
+        stdout=stdout,
+        kind=kind,
     )
     _log_call(call, kind)
     return call
@@ -102,7 +113,9 @@ def parse_result_json(result: str) -> dict | list:
     try:
         data = json.loads(text)
     except json.JSONDecodeError as exc:
-        raise GrokCLIError("Grok result was not JSON") from exc
+        data = _last_json_value(text)
+        if data is None:
+            raise GrokCLIError("Grok result was not JSON") from exc
     if not isinstance(data, (dict, list)):
         raise GrokCLIError("Grok result JSON was not an object or a list")
     return data
@@ -111,13 +124,18 @@ def parse_result_json(result: str) -> dict | list:
 def structured_payload(call: GrokCall) -> dict | list:
     try:
         return parse_result_json(call.result)
-    except GrokCLIError:
+    except GrokCLIError as first_error:
         structured = call.raw.get("structured_output")
         if isinstance(structured, dict):
             return structured
         if isinstance(structured, str):
-            return parse_result_json(structured)
-        raise
+            try:
+                return parse_result_json(structured)
+            except GrokCLIError:
+                _write_raw_stdout(call.kind, _envelope_text(call))
+                raise
+        _write_raw_stdout(call.kind, _envelope_text(call))
+        raise first_error
 
 
 def grok_binary() -> str:
@@ -160,6 +178,8 @@ def build_grok_command(
     ]
     for rule in DENY_RULES:
         command.extend(["--deny", rule])
+    for rule in ALLOW_RULES:
+        command.extend(["--allow", rule])
     command.append("--no-subagents")
     if tools:
         command.extend(["--tools", ",".join(tools)])
@@ -268,6 +288,48 @@ def _parse_envelope(raw_text: str) -> tuple[str, float | None, dict] | None:
         return result, float(cost), data
     except (TypeError, ValueError):
         return None
+
+
+def _last_json_value(text: str) -> dict | list | None:
+    decoder = json.JSONDecoder()
+    found: dict | list | None = None
+    index = 0
+    length = len(text)
+    while index < length:
+        if text[index] not in "{[":
+            index += 1
+            continue
+        try:
+            value, end = decoder.raw_decode(text, index)
+        except json.JSONDecodeError:
+            index += 1
+            continue
+        if isinstance(value, (dict, list)):
+            found = value
+            index = end
+            continue
+        index += 1
+    return found
+
+
+def _envelope_text(call: GrokCall) -> str:
+    if call.stdout:
+        return call.stdout
+    return json.dumps(call.raw, ensure_ascii=False)
+
+
+def _write_raw_stdout(kind: str, stdout: str) -> Path:
+    directory = runs_dir()
+    directory.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.now().strftime("%H%M%S")
+    path = directory / f"raw_{kind}_{stamp}.json"
+    extra = 2
+    while path.exists():
+        path = directory / f"raw_{kind}_{stamp}_{extra}.json"
+        extra += 1
+    path.write_text(stdout, encoding="utf-8")
+    print(path)
+    return path
 
 
 def _strip_fence(text: str) -> str:

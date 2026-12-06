@@ -19,6 +19,7 @@ That stops the installed `grok` from switching itself to the unified build.
 <bin> -p <prompt> --output-format json --json-schema <schema> \
   --permission-mode dontAsk \
   --deny Bash --deny Read --deny Edit --deny Grep --deny 'MCPTool(*)' \
+  --allow WebFetch --allow WebSearch \
   --no-subagents
 ```
 
@@ -27,7 +28,10 @@ X search and `web_search` ran.
 `read_file`, `list_dir`, shell, and `search_replace` were denied.
 
 `--permission-mode dontAsk` lets an allowed tool run without a prompt.
+Under that mode, `web_fetch` was cancelled because `WebFetch` was not pre-approved, and the model answered with narration.
+`--allow WebFetch` and `--allow WebSearch` pre-approve those two tools.
 The five `--deny` rules are `Bash`, `Read`, `Edit`, `Grep`, and `MCPTool(*)`.
+A deny rule still blocks that tool when both `--allow` and `--deny` match.
 `--no-subagents` blocks subagents.
 `--always-approve` is not used.
 If stderr contains `stay available`, this tool raises and discards the output.
@@ -45,7 +49,11 @@ The unified build's X search can answer `X search is not available for this acco
 The native binary `~/.grok/downloads/grok-1.0.104-macos-aarch64` with `GROK_UPDATE_CHANNEL=stable` searches X and reports `total_cost_usd`.
 Set `RADAR_GROK_BIN` to that path when the `grok` on `PATH` is the unified build.
 
-Each call parses the JSON field `result` (a string) and appends `binary`, `version`, and `total_cost_usd` to `runs/<date>/grok_log.jsonl`.
+Each call parses the JSON field `result` (a string).
+On this binary the result text often starts with a narration line before the JSON.
+After a markdown fence is removed, parsing keeps the last top-level JSON object or array.
+If parsing still fails, the raw stdout is written to `runs/<date>/raw_<kind>_<HHMMSS>.json` and that path is printed.
+The call appends `binary`, `version`, and `total_cost_usd` to `runs/<date>/grok_log.jsonl`.
 `total_cost_usd` is null when Grok does not report a complete cost.
 Like and repost counts come from Grok's X search tool output, not from the X API.
 
