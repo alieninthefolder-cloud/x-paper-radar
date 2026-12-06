@@ -8,9 +8,11 @@ from x_paper_radar.prompts import trace_define_prompt, trace_spread_prompt
 from x_paper_radar.render_cmd import run_render
 from x_paper_radar.trace_cmd import (
     normalize_spread,
+    normalize_trace,
     run_trace,
     sentences_with_term,
     spread_url,
+    trace_document,
 )
 from x_paper_radar.verify_cmd import run_verify
 
@@ -287,3 +289,220 @@ class TraceTests(RootCase):
         stored = read_json(paper_dir("2401.00001") / "trace.json")
         self.assertEqual(stored["lang"], "en")
         self.assertIs(stored["spread"][0]["verified"], False)
+
+    def test_normalize_trace_rebuilds_the_abstract_and_confirms_only_a_status_url(self) -> None:
+        paper = _paper(
+            [
+                {
+                    "number": "",
+                    "heading": "Abstract",
+                    "text": "Other work is unrelated. Pain means a measured signal.",
+                }
+            ]
+        )
+        paper["date"] = "2026-09-14"
+        paper["url"] = "https://arxiv.org/abs/2609.16247"
+        trace = {
+            "arxiv_id": "2609.16247",
+            "term": "pain",
+            "lang": "en",
+            "definitions": [],
+            "spread": [
+                {
+                    "stage": "paper_abstract",
+                    "source": "model",
+                    "date": "2026-11-03",
+                    "url": "https://example.com/wrong",
+                    "phrase": "The model invented a date.",
+                    "quotes_around_term": False,
+                    "shift": "wrong",
+                    "verified": False,
+                },
+                {
+                    "stage": "author",
+                    "source": "Valen Tagliabue",
+                    "date": "2026-10-01",
+                    "url": "https://blog.example/pain",
+                    "phrase": "pain is everywhere",
+                    "quotes_around_term": False,
+                    "shift": "A blog widened it.",
+                    "verified": True,
+                },
+                _spread_item(stage="author", source="Ada", phrase="pain on x"),
+            ],
+        }
+        normalized = normalize_trace(trace, paper)
+        self.assertEqual(normalize_trace(normalized, paper), normalized)
+        abstract = normalized["spread"][0]
+        self.assertEqual(abstract["date"], "2026-09-14")
+        self.assertEqual(abstract["url"], "https://arxiv.org/abs/2609.16247")
+        self.assertEqual(abstract["phrase"], "Pain means a measured signal.")
+        self.assertIs(abstract["verified"], True)
+        self.assertEqual(abstract["status"], "PASS")
+        self.assertEqual(abstract["reason"], "exact")
+        stored = json.dumps(normalized)
+        self.assertNotIn("2026-11-03", stored)
+        self.assertNotIn("The model invented a date.", stored)
+        self.assertEqual(normalized["spread"][1]["source"], "Valen Tagliabue")
+        self.assertIs(normalized["spread"][1]["author_confirmed"], False)
+        self.assertIs(normalized["spread"][1]["verified"], False)
+        self.assertIs(normalized["spread"][2]["author_confirmed"], True)
+        self.assertEqual(normalized["spread"][2]["url"], STATUS_URL)
+        self.assertEqual(
+            [item.get("stage") for item in normalized["spread"]],
+            ["paper_abstract", "author", "author"],
+        )
+        page = trace_document(normalized)
+        self.assertIn("| author (unconfirmed) | Valen Tagliabue · 2026-10-01 |", page)
+        self.assertIn("| author | Ada · 2026-02-01 |", page)
+
+    def test_normalize_trace_drops_a_model_abstract_when_the_term_is_absent(self) -> None:
+        paper = _paper(
+            [{"number": "", "heading": "Abstract", "text": "No matching word here."}]
+        )
+        trace = {
+            "term": "pain",
+            "spread": [
+                {
+                    "stage": "paper_abstract",
+                    "date": "2026-11-03",
+                    "url": "https://example.com/wrong",
+                    "phrase": "pain",
+                    "source": "model",
+                    "verified": False,
+                },
+                _spread_item(),
+            ],
+        }
+        normalized = normalize_trace(trace, paper)
+        self.assertEqual(len(normalized["spread"]), 1)
+        self.assertEqual(normalized["spread"][0]["stage"], "viral_post")
+        self.assertNotIn("author_confirmed", normalized["spread"][0])
+
+    def test_reprocess_normalizes_without_calling_grok(self) -> None:
+        paper = _paper(
+            [
+                {
+                    "number": "",
+                    "heading": "Abstract",
+                    "text": "Pain means a measured signal.",
+                }
+            ]
+        )
+        paper["date"] = "2026-09-14"
+        paper["url"] = "https://arxiv.org/abs/2609.16247"
+        folder = paper_dir("2401.00001")
+        write_json(folder / "paper.json", paper)
+        write_json(
+            folder / "trace.json",
+            {
+                "arxiv_id": "2401.00001",
+                "term": "pain",
+                "lang": "en",
+                "definitions": [
+                    {
+                        "quote": "Pain means a measured signal.",
+                        "section": "Abstract",
+                        "role": "define",
+                        "verified": True,
+                    }
+                ],
+                "spread": [
+                    {
+                        "stage": "paper_abstract",
+                        "source": "model",
+                        "date": "2026-11-03",
+                        "url": "https://example.com/wrong",
+                        "phrase": "The model invented a date.",
+                        "quotes_around_term": False,
+                        "shift": "wrong",
+                        "verified": False,
+                    },
+                    {
+                        "stage": "author",
+                        "source": "Valen Tagliabue",
+                        "date": "2026-10-01",
+                        "url": "https://blog.example/pain",
+                        "phrase": "pain is everywhere",
+                        "quotes_around_term": False,
+                        "shift": "A blog widened it.",
+                        "verified": True,
+                    },
+                ],
+            },
+        )
+        with patch(
+            "x_paper_radar.trace_cmd.complete",
+            side_effect=AssertionError("grok"),
+        ):
+            code = main(["trace", "2401.00001", "--term", "pain", "--reprocess"])
+        self.assertEqual(code, 0)
+        stored = read_json(folder / "trace.json")
+        self.assertEqual(stored["lang"], "en")
+        self.assertEqual(stored["spread"][0]["date"], "2026-09-14")
+        self.assertEqual(stored["spread"][0]["phrase"], "Pain means a measured signal.")
+        self.assertIs(stored["spread"][0]["verified"], True)
+        self.assertIs(stored["spread"][1]["author_confirmed"], False)
+        page = (folder / "trace.md").read_text(encoding="utf-8")
+        self.assertIn("author (unconfirmed)", page)
+        self.assertIn("2026-09-14", page)
+        self.assertNotIn("2026-11-03", page)
+        out = self.root / "site"
+        self.assertEqual(run_render("2401.00001", str(out)), 0)
+        rendered = (out / "pain-models" / "index.md").read_text(encoding="utf-8")
+        self.assertIn("| author (unconfirmed) |", rendered)
+        self.assertIn("| paper_abstract | arXiv · 2026-09-14 |", rendered)
+
+    def test_trace_replaces_the_model_abstract_after_the_spread_call(self) -> None:
+        paper = _paper(
+            [
+                {
+                    "number": "",
+                    "heading": "Abstract",
+                    "text": "Pain means a measured signal.",
+                }
+            ]
+        )
+        paper["date"] = "2026-09-14"
+        paper["url"] = "https://arxiv.org/abs/2609.16247"
+        write_json(paper_dir("2401.00001") / "paper.json", paper)
+        os.environ["RADAR_FAKE_GROK"] = "1"
+        os.environ["RADAR_FAKE_SCRIPT"] = _script(
+            [
+                _envelope(
+                    {"items": [_define_item("Pain means a measured signal.", "Abstract")]}
+                ),
+                _envelope(
+                    {
+                        "items": [
+                            {
+                                "stage": "paper_abstract",
+                                "source": "model",
+                                "date": "2026-11-03",
+                                "url": "https://example.com/wrong",
+                                "phrase": "The model invented a date.",
+                                "quotes_around_term": False,
+                                "shift": "wrong",
+                            },
+                            {
+                                "stage": "author",
+                                "source": "Valen Tagliabue",
+                                "date": "2026-10-01",
+                                "url": "https://blog.example/pain",
+                                "phrase": "pain is everywhere",
+                                "quotes_around_term": False,
+                                "shift": "A blog widened it.",
+                            },
+                        ]
+                    }
+                ),
+            ]
+        )
+        self.assertEqual(run_trace("2401.00001", "pain"), 0)
+        stored = read_json(paper_dir("2401.00001") / "trace.json")
+        self.assertEqual(stored["spread"][0]["date"], "2026-09-14")
+        self.assertEqual(stored["spread"][0]["url"], "https://arxiv.org/abs/2609.16247")
+        self.assertEqual(stored["spread"][0]["phrase"], "Pain means a measured signal.")
+        self.assertIs(stored["spread"][0]["verified"], True)
+        self.assertIs(stored["spread"][1]["author_confirmed"], False)
+        self.assertNotIn("The model invented a date.", json.dumps(stored))

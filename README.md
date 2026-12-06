@@ -93,7 +93,10 @@ A post that only restates the title, or states no checkable claim, gets verdict 
 `render` exits 1 when verification has a FAIL, when any semantic item is `does_not_support`, or when a limitation has `is_author_limitation` false, unless you pass `--allow-fail`.
 That flag adds a warning block at the top of `index.md`.
 `trace` finds sentences that contain the term, asks for up to three that define or qualify it, and checks those quotes with the same section match as `verify`.
-The spread call asks for X search and web search, and for a verbatim phrase and URL. Each spread item is stored with `verified: false`. An x.com status URL is kept as returned, including its query string.
+The spread call asks for X search and web search, and for a verbatim phrase and URL. Rows from that call are stored with `verified: false`. An x.com status URL is kept as returned, including its query string.
+After that call, a model row with stage `paper_abstract` is dropped. The replacement uses `paper.json`: its date, its URL, and the first abstract sentence that contains the term. That sentence is checked with the same quote match as `verify`.
+A row with stage `author` has `author_confirmed: true` only when its URL is an x.com status the model returned. Any other author row is stored with `author_confirmed: false` and shown as `author (unconfirmed)`.
+`trace ID --term T --reprocess` applies that normalization to the existing `trace.json` and does not call grok.
 It writes `papers/<id>/trace.json` and `trace.md`.
 When `trace.json` is present, `render` adds a "How the word travelled" section.
 When `draft.json` is absent and `trace.json` is present, `render` writes only that trace page.

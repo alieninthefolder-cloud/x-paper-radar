@@ -55,8 +55,20 @@ def main(argv: list[str] | None = None) -> int:
     trace = sub.add_parser("trace", help="trace how a term travels from the paper")
     trace.add_argument("arxiv_id")
     trace.add_argument("--term", required=True)
-    trace.add_argument("--lang", choices=["ko", "en"], default="ko")
-    trace.set_defaults(func=lambda args: run_trace(args.arxiv_id, args.term, args.lang))
+    trace.add_argument("--lang", choices=["ko", "en"], default=None)
+    trace.add_argument(
+        "--reprocess",
+        action="store_true",
+        help="normalize the existing trace.json and do not call grok",
+    )
+    trace.set_defaults(
+        func=lambda args: run_trace(
+            args.arxiv_id,
+            args.term,
+            args.lang,
+            reprocess=args.reprocess,
+        )
+    )
 
     render = sub.add_parser("render", help="write index.md for a verified draft")
     render.add_argument("arxiv_id")
