@@ -3,6 +3,7 @@ import re
 import sys
 import unicodedata
 
+from x_paper_radar.check_cmd import run_check
 from x_paper_radar.find_cmd import engagement
 from x_paper_radar.grok_cli import GrokCLIError, complete, structured_payload
 from x_paper_radar.ids import base_arxiv_id, canonical_arxiv_id, is_valid_arxiv_id
@@ -364,7 +365,13 @@ def run_draft(
     for note in notes:
         print(note)
     print(path)
-    return run_verify(arxiv_id)
+    verify_code = run_verify(arxiv_id)
+    if not (paper_dir(arxiv_id) / "verify.json").is_file():
+        return verify_code
+    check_code = run_check(arxiv_id)
+    if verify_code != 0 or check_code != 0:
+        return 1
+    return 0
 
 
 def _stored_candidates(document: dict) -> list:

@@ -4,11 +4,16 @@ import sys
 import unicodedata
 from pathlib import Path
 
+from x_paper_radar.check_cmd import semantic_refused
 from x_paper_radar.ids import canonical_arxiv_id, is_valid_arxiv_id
 from x_paper_radar.paths import paper_dir, read_json
 
 WARNING_BLOCK = (
     "> **WARNING:** Verification failed. Quotes in this draft did not all match the paper. "
+    "Rendered because --allow-fail was set."
+)
+SEMANTIC_WARNING = (
+    "> **WARNING:** A quote does not support its claim, or a limitation is not stated by the authors. "
     "Rendered because --allow-fail was set."
 )
 
@@ -64,8 +69,11 @@ def render_markdown(
         "---",
         "",
     ]
-    if allow_fail and _has_fail(verify):
+    if allow_fail and _quote_fail(verify):
         lines.append(WARNING_BLOCK)
+        lines.append("")
+    if allow_fail and semantic_refused(verify):
+        lines.append(SEMANTIC_WARNING)
         lines.append("")
     for note in draft.get("truncation_notes") or []:
         lines.append(f"> Note: {note}")
@@ -103,7 +111,10 @@ def run_render(arxiv_id: str, out: str, allow_fail: bool = False) -> int:
     draft = read_json(draft_path)
     verify = read_json(verify_path)
     if _has_fail(verify) and not allow_fail:
-        print("render refused: verification has FAIL", file=sys.stderr)
+        if _quote_fail(verify):
+            print("render refused: verification has FAIL", file=sys.stderr)
+        if semantic_refused(verify):
+            print("render refused: semantic check failed", file=sys.stderr)
         return 1
     text = render_markdown(paper, draft, verify, allow_fail=allow_fail and _has_fail(verify))
     slug = slugify(str(paper.get("title") or ""), arxiv_id)
@@ -115,11 +126,15 @@ def run_render(arxiv_id: str, out: str, allow_fail: bool = False) -> int:
     return 0
 
 
-def _has_fail(verify: dict) -> bool:
+def _quote_fail(verify: dict) -> bool:
     checks = verify.get("checks")
     if isinstance(checks, list) and any(item.get("status") != "PASS" for item in checks if isinstance(item, dict)):
         return True
     return verify.get("passed") is not True
+
+
+def _has_fail(verify: dict) -> bool:
+    return _quote_fail(verify) or semantic_refused(verify)
 
 
 def _section(heading: str, body: str) -> list[str]:

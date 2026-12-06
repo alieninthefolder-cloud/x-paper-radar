@@ -92,6 +92,38 @@ class DraftTests(RootCase):
         self.assertEqual(draft["coverage"]["total_chars"], len("Widgets are useful.") + len("We train a model."))
         verify = read_json(paper_dir("2401.00001") / "verify.json")
         self.assertTrue(verify["passed"])
+        self.assertEqual(
+            [
+                (item["kind"], item["support"], item["is_author_limitation"])
+                for item in verify["semantic"]
+            ],
+            [
+                ("result", "supports", None),
+                ("limitation", "supports", True),
+                ("post_check", "partial", None),
+            ],
+        )
+
+    def test_draft_still_checks_when_a_quote_does_not_match(self) -> None:
+        write_json(
+            paper_dir("2401.00001") / "paper.json",
+            {
+                "id": "2401.00001",
+                "title": "Widget Models",
+                "authors": ["Ada Lovelace"],
+                "date": "2024-01-15",
+                "url": "https://arxiv.org/abs/2401.00001",
+                "fulltext_available": True,
+                "sections": [
+                    {"number": "1", "heading": "Introduction", "text": "Unrelated sentence."},
+                ],
+            },
+        )
+        os.environ["RADAR_FAKE_GROK"] = "1"
+        self.assertEqual(run_draft("2401.00001", lang="ko"), 1)
+        verify = read_json(paper_dir("2401.00001") / "verify.json")
+        self.assertFalse(verify["passed"])
+        self.assertEqual(verify["semantic"][0]["support"], "supports")
 
     def test_no_claim_verdict_is_kept_and_unknown_becomes_unclear(self) -> None:
         payload = {
@@ -187,6 +219,7 @@ class DraftTests(RootCase):
 
         saved = os.environ.get("RADAR_GROK_TIMEOUT")
         os.environ.pop("RADAR_GROK_TIMEOUT", None)
+        os.environ["RADAR_FAKE_GROK"] = "1"
         try:
             with patch("x_paper_radar.draft_cmd.complete", side_effect=fake_complete):
                 code = run_draft("2401.00001", lang="ko")

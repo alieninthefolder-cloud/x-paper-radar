@@ -108,3 +108,46 @@ class RenderTests(RootCase):
         self.assertIn("No checkable claim in the post.", text)
         self.assertIn("no_claim", text)
         self.assertNotIn("banana boats", text)
+
+    def test_render_refuses_when_a_quote_does_not_support_the_claim(self) -> None:
+        _write_pair("Widgets are useful.")
+        self.assertEqual(run_verify("2401.00001"), 0)
+        folder = paper_dir("2401.00001")
+        verify = read_json(folder / "verify.json")
+        verify["semantic"] = [
+            {
+                "kind": "result",
+                "index": 0,
+                "support": "does_not_support",
+                "is_author_limitation": None,
+                "reason": "The quote is a caption.",
+            }
+        ]
+        write_json(folder / "verify.json", verify)
+        out = self.root / "site"
+        self.assertEqual(run_render("2401.00001", str(out), allow_fail=False), 1)
+        self.assertFalse(out.exists())
+        self.assertEqual(run_render("2401.00001", str(out), allow_fail=True), 0)
+        text = (out / "widget-models" / "index.md").read_text(encoding="utf-8")
+        self.assertIn("does not support its claim", text)
+        self.assertIn("--allow-fail", text)
+        self.assertNotIn("did not all match the paper", text)
+
+    def test_render_refuses_a_limitation_the_authors_did_not_state(self) -> None:
+        _write_pair("Widgets are useful.")
+        self.assertEqual(run_verify("2401.00001"), 0)
+        folder = paper_dir("2401.00001")
+        verify = read_json(folder / "verify.json")
+        verify["semantic"] = [
+            {
+                "kind": "limitation",
+                "index": 0,
+                "support": "supports",
+                "is_author_limitation": False,
+                "reason": "This is a table caption.",
+            }
+        ]
+        write_json(folder / "verify.json", verify)
+        out = self.root / "site"
+        self.assertEqual(run_render("2401.00001", str(out)), 1)
+        self.assertFalse(out.exists())

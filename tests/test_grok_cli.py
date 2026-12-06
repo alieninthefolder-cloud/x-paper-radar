@@ -337,6 +337,7 @@ class GrokCliTests(RootCase):
         )
         self.assertIn("--no-subagents", command)
         self.assertNotIn("--always-approve", command)
+        self.assertNotIn("-m", command)
         if tools:
             self.assertEqual(command.count("--tools"), 1)
             self.assertEqual(command[command.index("--tools") + 1], ",".join(tools))

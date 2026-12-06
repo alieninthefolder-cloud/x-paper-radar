@@ -1,6 +1,7 @@
 import argparse
 import sys
 
+from x_paper_radar.check_cmd import run_check
 from x_paper_radar.draft_cmd import DEFAULT_MAX_CHARS, run_draft
 from x_paper_radar.fetch_cmd import run_fetch
 from x_paper_radar.find_cmd import run_find
@@ -45,6 +46,10 @@ def main(argv: list[str] | None = None) -> int:
     verify = sub.add_parser("verify", help="check every quote against the cited section")
     verify.add_argument("arxiv_id")
     verify.set_defaults(func=lambda args: run_verify(args.arxiv_id))
+
+    check = sub.add_parser("check", help="judge whether each quote supports its claim")
+    check.add_argument("arxiv_id")
+    check.set_defaults(func=lambda args: run_check(args.arxiv_id))
 
     render = sub.add_parser("render", help="write index.md for a verified draft")
     render.add_argument("arxiv_id")

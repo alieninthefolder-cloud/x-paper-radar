@@ -72,18 +72,19 @@ def complete(
     schema: dict | None = None,
     timeout: float | None = None,
     kind: str = "grok",
+    model: str | None = None,
 ) -> GrokCall:
     if timeout is None:
         timeout = float(os.environ.get("RADAR_GROK_TIMEOUT", DEFAULT_TIMEOUT_SECONDS))
     retried = False
-    first = _invoke(prompt, schema, timeout)
+    first = _invoke(prompt, schema, timeout, model)
     parsed = _parse_envelope(first.stdout)
     binary = first.binary
     version = first.version
     stdout = first.stdout
     if parsed is None:
         retried = True
-        second = _invoke(prompt, schema, timeout)
+        second = _invoke(prompt, schema, timeout, model)
         parsed = _parse_envelope(second.stdout)
         binary = second.binary
         version = second.version
@@ -166,6 +167,7 @@ def build_grok_command(
     prompt: str,
     schema: dict | None,
     tools: tuple[str, ...],
+    model: str | None = None,
 ) -> list[str]:
     command = [
         binary,
@@ -185,6 +187,8 @@ def build_grok_command(
         command.extend(["--tools", ",".join(tools)])
     if schema is not None:
         command.extend(["--json-schema", json.dumps(schema, ensure_ascii=False)])
+    if model:
+        command.extend(["-m", model])
     return command
 
 
@@ -195,14 +199,16 @@ def reject_if_tools_left_open(stderr: str) -> None:
         )
 
 
-def _invoke(prompt: str, schema: dict | None, timeout: float) -> _ProcessResult:
+def _invoke(
+    prompt: str, schema: dict | None, timeout: float, model: str | None = None
+) -> _ProcessResult:
     if os.environ.get("RADAR_FAKE_GROK") == "1":
         return _ProcessResult(
             stdout=_fake_stdout(prompt),
             binary=grok_binary(),
             version=None,
         )
-    return _real_stdout(prompt, schema, timeout)
+    return _real_stdout(prompt, schema, timeout, model)
 
 
 def _fake_stdout(prompt: str) -> str:
@@ -226,16 +232,22 @@ def _fake_stdout(prompt: str) -> str:
         name = "grok_find.json"
     elif "TASK: draft" in prompt:
         name = "grok_draft.json"
+    elif "TASK: check" in prompt:
+        name = "grok_check.json"
     else:
         name = "grok_default.json"
     return (fixtures_dir() / name).read_text(encoding="utf-8")
 
 
-def _real_stdout(prompt: str, schema: dict | None, timeout: float) -> _ProcessResult:
+def _real_stdout(
+    prompt: str, schema: dict | None, timeout: float, model: str | None = None
+) -> _ProcessResult:
     binary = grok_binary()
     env = child_environment()
     version = _read_version(binary, env, timeout)
-    command = build_grok_command(binary, prompt, schema, tools_for_version(version))
+    command = build_grok_command(
+        binary, prompt, schema, tools_for_version(version), model
+    )
     completed = _run(command, env, timeout)
     reject_if_tools_left_open(completed.stderr or "")
     return _ProcessResult(stdout=completed.stdout or "", binary=binary, version=version)

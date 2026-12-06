@@ -73,14 +73,18 @@ python3 -m x_paper_radar find --hours 48 --limit 10 --topic "LLM agents"
 python3 -m x_paper_radar fetch 2401.12345
 python3 -m x_paper_radar draft 2401.12345 --lang ko
 python3 -m x_paper_radar verify 2401.12345
+python3 -m x_paper_radar check 2401.12345
 python3 -m x_paper_radar render 2401.12345 --out out
 ```
 
 `find` reads `radar_config.json`. Pass `--config PATH` to use another file.
 `draft` keeps a 60000-character budget (`--max-chars`). It sends the abstract, introduction, method, results, and the other core sections, and it skips references, acknowledgments, and appendices unless you pass `--full`.
-`draft` runs `verify` at the end.
+`draft` runs `verify`, then `check`.
+`check` asks whether each quote supports its claim, and whether a limitation quote is the authors stating a limitation.
+It writes `semantic` into `verify.json`.
+Set `RADAR_CHECK_MODEL` to pass `-m` for that call. When the variable is unset, the command has no `-m` flag.
 A post that only restates the title, or states no checkable claim, gets verdict `no_claim`. Render then says "No checkable claim in the post."
-`render` exits 1 when verification has a FAIL, unless you pass `--allow-fail`.
+`render` exits 1 when verification has a FAIL, when any semantic item is `does_not_support`, or when a limitation has `is_author_limitation` false, unless you pass `--allow-fail`.
 That flag adds a warning block at the top of `index.md`.
 
 `fetch` requests `https://arxiv.org/abs/<id>` and `https://arxiv.org/html/<id>` at one request per second.

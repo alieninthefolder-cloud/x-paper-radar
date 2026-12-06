@@ -117,6 +117,35 @@ DRAFT_SCHEMA = {
 }
 
 VERDICTS = {"supported", "overstated", "not_in_paper", "unclear", "no_claim"}
+
+CHECK_SCHEMA = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["items"],
+    "properties": {
+        "items": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "additionalProperties": False,
+                "required": ["kind", "index", "support", "is_author_limitation", "reason"],
+                "properties": {
+                    "kind": {
+                        "type": "string",
+                        "enum": ["result", "limitation", "post_check"],
+                    },
+                    "index": {"type": "integer"},
+                    "support": {
+                        "type": "string",
+                        "enum": ["supports", "partial", "does_not_support"],
+                    },
+                    "is_author_limitation": {"type": ["boolean", "null"]},
+                    "reason": {"type": "string"},
+                },
+            },
+        }
+    },
+}
 MAX_SECTION_CHARS = 8000
 
 
@@ -271,4 +300,43 @@ def _xml_text(value: str) -> str:
         value.replace("</section>", "</ section>")
         .replace("</post>", "</ post>")
         .replace("</data>", "</ data>")
+        .replace("</claim>", "</ claim>")
+        .replace("</quote>", "</ quote>")
+        .replace("</item>", "</ item>")
     )
+
+
+def check_prompt(pairs: list[dict]) -> str:
+    blocks = []
+    for pair in pairs:
+        kind = _xml_attr(str(pair.get("kind", "")))
+        section = _xml_attr(str(pair.get("section", "")))
+        index = pair.get("index", 0)
+        blocks.append(
+            f'<item kind="{kind}" index="{index}" section="{section}">\n'
+            f"<claim>\n{_xml_text(str(pair.get('claim', '')))}\n</claim>\n"
+            f"<quote>\n{_xml_text(str(pair.get('quote', '')))}\n</quote>\n"
+            "</item>"
+        )
+    data = "\n".join(blocks) if blocks else "(no pairs)"
+    return f"""{UNTRUSTED_DATA_GUARD}
+
+TASK: check
+
+You judge whether each quote supports its claim.
+support is "supports", "partial", or "does_not_support".
+supports means the quote states the claim.
+partial means the quote supports only part of the claim.
+does_not_support means the quote does not state the claim.
+For kind "limitation", is_author_limitation is true only when the quote is the authors stating a limitation or a caveat.
+For kind "result" and kind "post_check", is_author_limitation is null.
+reason is one short sentence.
+
+<data>
+{data}
+</data>
+
+Respond with a JSON object only. No markdown fence.
+{{"items":[{{"kind":"result","index":0,"support":"supports","is_author_limitation":null,"reason":""}}]}}
+{JSON_ONLY_LINE}
+"""
