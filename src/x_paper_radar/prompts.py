@@ -303,19 +303,35 @@ def _xml_text(value: str) -> str:
         .replace("</claim>", "</ claim>")
         .replace("</quote>", "</ quote>")
         .replace("</item>", "</ item>")
+        .replace("</verdict>", "</ verdict>")
+        .replace("</explanation>", "</ explanation>")
+        .replace("</post_claim>", "</ post_claim>")
     )
 
 
 def check_prompt(pairs: list[dict]) -> str:
     blocks = []
     for pair in pairs:
+        if pair.get("skip"):
+            continue
         kind = _xml_attr(str(pair.get("kind", "")))
         section = _xml_attr(str(pair.get("section", "")))
         index = pair.get("index", 0)
+        if pair.get("kind") == "post_check":
+            body = (
+                f"<verdict>\n{_xml_text(str(pair.get('verdict', '')))}\n</verdict>\n"
+                f"<explanation>\n{_xml_text(str(pair.get('explanation', '')))}\n</explanation>\n"
+                f"<post_claim>\n{_xml_text(str(pair.get('claim', '')))}\n</post_claim>\n"
+                f"<quote>\n{_xml_text(str(pair.get('quote', '')))}\n</quote>\n"
+            )
+        else:
+            body = (
+                f"<claim>\n{_xml_text(str(pair.get('claim', '')))}\n</claim>\n"
+                f"<quote>\n{_xml_text(str(pair.get('quote', '')))}\n</quote>\n"
+            )
         blocks.append(
             f'<item kind="{kind}" index="{index}" section="{section}">\n'
-            f"<claim>\n{_xml_text(str(pair.get('claim', '')))}\n</claim>\n"
-            f"<quote>\n{_xml_text(str(pair.get('quote', '')))}\n</quote>\n"
+            f"{body}"
             "</item>"
         )
     data = "\n".join(blocks) if blocks else "(no pairs)"
@@ -323,11 +339,17 @@ def check_prompt(pairs: list[dict]) -> str:
 
 TASK: check
 
-You judge whether each quote supports its claim.
 support is "supports", "partial", or "does_not_support".
+For kind "result" and kind "limitation", judge whether the quote supports the claim.
 supports means the quote states the claim.
 partial means the quote supports only part of the claim.
 does_not_support means the quote does not state the claim.
+For kind "post_check", judge whether the quote supports the verdict and its explanation.
+post_claim is context for that verdict. Do not compare the quote to post_claim alone.
+For verdict overstated, supports means the quote shows that the paper says less than the post.
+For verdict supported, supports means the quote shows that the paper states the post's claim.
+For verdict not_in_paper, supports means the quote shows that the paper does not state the post's claim.
+For verdict unclear, supports means the quote leaves the claim unresolved.
 For kind "limitation", is_author_limitation is true only when the quote is the authors stating a limitation or a caveat.
 For kind "result" and kind "post_check", is_author_limitation is null.
 reason is one short sentence.

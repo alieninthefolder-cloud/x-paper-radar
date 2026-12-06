@@ -100,7 +100,7 @@ class DraftTests(RootCase):
             [
                 ("result", "supports", None),
                 ("limitation", "supports", True),
-                ("post_check", "partial", None),
+                ("post_check", "supports", None),
             ],
         )
 

@@ -80,7 +80,9 @@ python3 -m x_paper_radar render 2401.12345 --out out
 `find` reads `radar_config.json`. Pass `--config PATH` to use another file.
 `draft` keeps a 60000-character budget (`--max-chars`). It sends the abstract, introduction, method, results, and the other core sections, and it skips references, acknowledgments, and appendices unless you pass `--full`.
 `draft` runs `verify`, then `check`.
-`check` asks whether each quote supports its claim, and whether a limitation quote is the authors stating a limitation.
+`check` asks whether a result or limitation quote supports its claim, and whether a limitation quote is the authors stating a limitation.
+For a post check, it asks whether the quote supports the verdict and its explanation. An overstated verdict is supported when the quote shows that the paper says less than the post.
+A `no_claim` verdict with an empty quote is not sent to the model. Its support is `n/a`.
 It writes `semantic` into `verify.json`.
 Set `RADAR_CHECK_MODEL` to pass `-m` for that call. When the variable is unset, the command has no `-m` flag.
 A post that only restates the title, or states no checkable claim, gets verdict `no_claim`. Render then says "No checkable claim in the post."

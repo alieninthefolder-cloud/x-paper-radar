@@ -21,8 +21,8 @@ def claim_quote_pairs(draft: dict) -> list[dict]:
         if isinstance(item, dict):
             pairs.append(_pair("limitation", index, item.get("text"), item))
     post = draft.get("post_check") if isinstance(draft.get("post_check"), dict) else {}
-    if post and _text(post.get("verdict")).strip() != "no_claim":
-        pairs.append(_pair("post_check", 0, post.get("post_claim"), post))
+    if post:
+        pairs.append(_post_pair(post))
     return pairs
 
 
@@ -43,6 +43,9 @@ def normalize_semantic(pairs: list[dict], payload: object) -> list[dict]:
         by_key[(kind, index)] = item
     semantic = []
     for pair in pairs:
+        if pair.get("skip"):
+            semantic.append(_skipped_post(pair))
+            continue
         key = (pair["kind"], pair["index"])
         item = by_key.get(key, {})
         support = item.get("support")
@@ -131,17 +134,19 @@ def run_check(arxiv_id: str) -> int:
             return 1
     draft = read_json(draft_path)
     pairs = claim_quote_pairs(draft)
+    judged = [pair for pair in pairs if not pair.get("skip")]
     report = read_json(verify_path)
-    if not pairs:
-        report["semantic"] = []
+    if not judged:
+        semantic = normalize_semantic(pairs, {"items": []})
+        report["semantic"] = semantic
         write_json(verify_path, report)
-        print(format_semantic_table([]))
+        print(format_semantic_table(semantic))
         print(verify_path)
         return 0
     model = os.environ.get("RADAR_CHECK_MODEL", "").strip() or None
     try:
         call = complete(
-            check_prompt(pairs),
+            check_prompt(judged),
             schema=CHECK_SCHEMA,
             kind="check",
             model=model,
@@ -156,6 +161,31 @@ def run_check(arxiv_id: str) -> int:
     print(format_semantic_table(semantic))
     print(verify_path)
     return 1 if semantic_refused(report) else 0
+
+
+def _post_pair(post: dict) -> dict:
+    verdict = _text(post.get("verdict")).strip()
+    quote = _text(post.get("quote"))
+    return {
+        "kind": "post_check",
+        "index": 0,
+        "claim": _text(post.get("post_claim")),
+        "verdict": verdict,
+        "explanation": _text(post.get("explanation")),
+        "quote": quote,
+        "section": _text(post.get("section")),
+        "skip": verdict == "no_claim" and not quote.strip(),
+    }
+
+
+def _skipped_post(pair: dict) -> dict:
+    return {
+        "kind": "post_check",
+        "index": pair["index"],
+        "support": "n/a",
+        "is_author_limitation": None,
+        "reason": "no_claim",
+    }
 
 
 def _pair(kind: str, index: int, claim: object, item: dict) -> dict:

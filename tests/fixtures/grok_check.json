@@ -1,5 +1,5 @@
 {
   "type": "result",
-  "result": "{\"items\":[{\"kind\":\"result\",\"index\":0,\"support\":\"supports\",\"is_author_limitation\":null,\"reason\":\"The quote states the claim.\"},{\"kind\":\"limitation\",\"index\":0,\"support\":\"supports\",\"is_author_limitation\":true,\"reason\":\"The authors state this limit.\"},{\"kind\":\"post_check\",\"index\":0,\"support\":\"partial\",\"is_author_limitation\":null,\"reason\":\"The quote covers only part of the post.\"}]}",
+  "result": "{\"items\":[{\"kind\":\"result\",\"index\":0,\"support\":\"supports\",\"is_author_limitation\":null,\"reason\":\"The quote states the claim.\"},{\"kind\":\"limitation\",\"index\":0,\"support\":\"supports\",\"is_author_limitation\":true,\"reason\":\"The authors state this limit.\"},{\"kind\":\"post_check\",\"index\":0,\"support\":\"supports\",\"is_author_limitation\":null,\"reason\":\"The quote shows the paper says less than the post.\"}]}",
   "total_cost_usd": 0.01
 }

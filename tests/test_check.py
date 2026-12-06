@@ -74,13 +74,25 @@ class CheckTests(RootCase):
         draft["post_check"]["verdict"] = "no_claim"
         draft["post_check"]["quote"] = ""
         pairs = claim_quote_pairs(draft)
-        self.assertEqual([pair["kind"] for pair in pairs], ["result", "limitation"])
+        self.assertEqual(
+            [(pair["kind"], bool(pair.get("skip"))) for pair in pairs],
+            [("result", False), ("limitation", False), ("post_check", True)],
+        )
         prompt = check_prompt(pairs)
         self.assertIn("TASK: check", prompt)
         self.assertIn(JSON_ONLY_LINE, prompt)
         self.assertIn("authors stating a limitation", prompt)
         self.assertIn("Widgets are useful.", prompt)
         self.assertNotIn("We solved agents.", prompt)
+        self.assertNotIn("<verdict>", prompt)
+        skipped = normalize_semantic(pairs, {"items": []})
+        self.assertEqual(skipped[2]["support"], "n/a")
+        self.assertEqual(skipped[2]["reason"], "no_claim")
+        self.assertFalse(semantic_refused({"semantic": [skipped[2]]}))
+        draft["post_check"]["quote"] = "Widgets are useful."
+        sent = claim_quote_pairs(draft)[-1]
+        self.assertFalse(sent["skip"])
+        self.assertEqual(sent["verdict"], "no_claim")
 
     def test_missing_or_invalid_judgment_fails_closed(self) -> None:
         pairs = [
@@ -128,6 +140,18 @@ class CheckTests(RootCase):
         self.assertFalse(semantic_refused({"semantic": partial}))
         self.assertFalse(semantic_refused({}))
 
+    def test_post_check_quote_is_judged_against_the_verdict(self) -> None:
+        post = claim_quote_pairs(_draft())[-1]
+        self.assertEqual(post["verdict"], "overstated")
+        self.assertFalse(post["skip"])
+        prompt = check_prompt([post])
+        self.assertIn("<verdict>", prompt)
+        self.assertIn("overstated", prompt)
+        self.assertIn("says less than the post", prompt)
+        self.assertIn("We solved agents.", prompt)
+        self.assertIn("그 문장은 없습니다.", prompt)
+        self.assertNotIn("<claim>", prompt)
+
     def test_reason_column_is_truncated(self) -> None:
         table = format_semantic_table(
             [
@@ -160,7 +184,8 @@ class CheckTests(RootCase):
         self.assertEqual(stored["checks"], before["checks"])
         self.assertTrue(stored["passed"])
         self.assertEqual(stored["semantic"][1]["is_author_limitation"], True)
-        self.assertEqual(stored["semantic"][2]["support"], "partial")
+        self.assertEqual(stored["semantic"][2]["support"], "supports")
+        self.assertIn("says less than the post", stored["semantic"][2]["reason"])
         text = captured.getvalue()
         self.assertIn("author_limitation", text)
         self.assertIn("supports", text)
@@ -234,7 +259,18 @@ class CheckTests(RootCase):
         run.assert_not_called()
         self.assertEqual(code, 0)
         stored = read_json(folder / "verify.json")
-        self.assertEqual(stored["semantic"], [])
+        self.assertEqual(
+            stored["semantic"],
+            [
+                {
+                    "kind": "post_check",
+                    "index": 0,
+                    "support": "n/a",
+                    "is_author_limitation": None,
+                    "reason": "no_claim",
+                }
+            ],
+        )
 
     def test_missing_verify_does_not_call_grok(self) -> None:
         write_json(paper_dir("2401.00001") / "draft.json", _draft())
