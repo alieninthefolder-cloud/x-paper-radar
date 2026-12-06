@@ -7,7 +7,7 @@ from pathlib import Path
 
 from x_paper_radar.paths import runs_dir
 
-DEFAULT_TIMEOUT_SECONDS = 300.0
+DEFAULT_TIMEOUT_SECONDS = 600.0
 
 UNIFIED_TOOLS = (
     "XSearch",

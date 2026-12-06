@@ -87,7 +87,7 @@ def section_priority(number: str, heading: str, text: str, numbers: list[str]) -
 
 def draft_timeout_seconds(total_chars: int) -> float:
     chars = total_chars if total_chars > 0 else 0
-    return min(900.0, 120.0 + 3.0 * (chars / 1000.0))
+    return min(900.0, 300.0 + 4.0 * (chars / 1000.0))
 
 
 def resolve_draft_timeout(total_chars: int) -> float | None:

@@ -306,6 +306,83 @@ class GrokCliTests(RootCase):
         log_path = self.root / "runs" / date.today().isoformat() / "grok_log.jsonl"
         self.assertFalse(log_path.exists())
 
+    def test_find_and_check_default_to_600_seconds(self) -> None:
+        from x_paper_radar.check_cmd import run_check
+        from x_paper_radar.find_cmd import run_find
+        from x_paper_radar.grok_cli import GrokCall, _ProcessResult
+        from x_paper_radar.paths import paper_dir, write_json
+
+        seen: dict[str, object] = {}
+
+        def fake_invoke(prompt, schema, timeout, model=None):
+            del prompt, schema, model
+            seen["timeout"] = timeout
+            return _ProcessResult(
+                stdout=json.dumps({"result": "ok", "total_cost_usd": 0}),
+                binary="grok",
+                version=None,
+            )
+
+        saved = os.environ.get("RADAR_GROK_TIMEOUT")
+        try:
+            os.environ.pop("RADAR_GROK_TIMEOUT", None)
+            with patch("x_paper_radar.grok_cli._invoke", side_effect=fake_invoke):
+                complete("hello", kind="find")
+            self.assertEqual(seen["timeout"], 600.0)
+            os.environ["RADAR_GROK_TIMEOUT"] = "42"
+            with patch("x_paper_radar.grok_cli._invoke", side_effect=fake_invoke):
+                complete("hello", kind="check")
+            self.assertEqual(seen["timeout"], 42.0)
+        finally:
+            if saved is None:
+                os.environ.pop("RADAR_GROK_TIMEOUT", None)
+            else:
+                os.environ["RADAR_GROK_TIMEOUT"] = saved
+
+        def fake_complete(prompt, **kwargs):
+            del prompt
+            seen["passed"] = kwargs.get("timeout")
+            text = json.dumps(
+                {
+                    "items": [
+                        {
+                            "kind": "result",
+                            "index": 0,
+                            "support": "supports",
+                            "is_author_limitation": None,
+                            "reason": "ok",
+                        }
+                    ]
+                }
+            )
+            return GrokCall(result=text, total_cost_usd=0, retried=False, raw={"result": text})
+
+        with patch("x_paper_radar.find_cmd.complete", side_effect=fake_complete):
+            run_find(1, 1, "")
+        self.assertIsNone(seen["passed"])
+        folder = paper_dir("2401.00001")
+        write_json(
+            folder / "draft.json",
+            {
+                "results": [{"claim": "c", "quote": "q", "section": "1"}],
+                "limitations": [],
+                "post_check": {
+                    "verdict": "no_claim",
+                    "post_claim": "",
+                    "quote": "",
+                    "explanation": "",
+                    "section": "",
+                },
+            },
+        )
+        write_json(
+            folder / "verify.json",
+            {"arxiv_id": "2401.00001", "passed": True, "checks": []},
+        )
+        with patch("x_paper_radar.check_cmd.complete", side_effect=fake_complete):
+            self.assertEqual(run_check("2401.00001"), 0)
+        self.assertIsNone(seen["passed"])
+
     def _run_flavor(self, version: str) -> list[str]:
         def fake_run(command, **kwargs):
             del kwargs

@@ -237,17 +237,19 @@ class DraftTests(RootCase):
                 os.environ["RADAR_GROK_TIMEOUT"] = saved
 
     def test_timeout_formula_bounds(self) -> None:
-        self.assertEqual(draft_timeout_seconds(0), 120.0)
-        self.assertEqual(draft_timeout_seconds(1000), 123.0)
-        self.assertEqual(draft_timeout_seconds(60000), 300.0)
+        self.assertEqual(draft_timeout_seconds(0), 300.0)
+        self.assertEqual(draft_timeout_seconds(1000), 304.0)
+        self.assertEqual(draft_timeout_seconds(13000), 352.0)
+        self.assertEqual(draft_timeout_seconds(60000), 540.0)
+        self.assertEqual(draft_timeout_seconds(150000), 900.0)
         self.assertEqual(draft_timeout_seconds(260000), 900.0)
         self.assertEqual(draft_timeout_seconds(1_000_000), 900.0)
         saved = os.environ.get("RADAR_GROK_TIMEOUT")
         try:
             os.environ.pop("RADAR_GROK_TIMEOUT", None)
-            self.assertEqual(resolve_draft_timeout(0), 120.0)
+            self.assertEqual(resolve_draft_timeout(0), 300.0)
             os.environ["RADAR_GROK_TIMEOUT"] = "   "
-            self.assertEqual(resolve_draft_timeout(0), 120.0)
+            self.assertEqual(resolve_draft_timeout(0), 300.0)
             os.environ["RADAR_GROK_TIMEOUT"] = "42"
             self.assertIsNone(resolve_draft_timeout(60000))
         finally:

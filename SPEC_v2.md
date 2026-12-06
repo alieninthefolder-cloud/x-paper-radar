@@ -43,7 +43,7 @@ Evidence from a survey of X (Dec 2026): high-engagement paper posts often put th
   Skip References, Acknowledgments, Appendix* unless `--full`.
 - Total budget `--max-chars` default 60000 (per-section cap stays 8000); record which sections were sent/skipped/truncated
   in draft.json `coverage` and print one line.
-- Timeout scales: `timeout = min(900, 120 + 3 * total_chars/1000)` seconds unless RADAR_GROK_TIMEOUT is set.
+- Timeout scales: `timeout = min(900, 300 + 4 * total_chars/1000)` seconds unless RADAR_GROK_TIMEOUT is set. find and check use a 600 second default unless that variable is set.
 - Fix slug: cut at a word boundary, max 60 chars, no trailing hyphen.
 
 ## Phase 2 — verify: does the quote support the claim? (problem: verify only checks the quote exists; a table caption passed as a "limitation")
