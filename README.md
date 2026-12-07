@@ -61,6 +61,8 @@ The pipeline calls the `grok` CLI headless. The child sets `GROK_UPDATE_CHANNEL=
 
 The policy is deny-by-default. `--permission-mode dontAsk` lets an allowed tool run without a prompt. `--no-subagents` blocks subagents. A deny rule still blocks that tool when both `--allow` and `--deny` match. The native binary does not receive `--tools`. A unified binary adds `--tools XSearch,WebSearch,WebFetch`. If the CLI reports that unknown tool names leave other tools available (`stay available` on stderr), this tool raises and discards the output.
 
+`scripts/live_policy_check.py` checks this policy against the real CLI. It runs the same command four times from a throwaway folder and asks grok to run a shell command, print a file holding a random nonce, create a file, and call a tool on a local stdio MCP server it registers in that folder. Each probe prints BLOCKED, OPEN or INCONCLUSIVE (no answer, or the MCP server never started). It is not in the unittest suite because it calls the model.
+
 In v1 the command passed tool names the CLI did not recognize, together with auto-approve. The CLI then left other tools available. No harm was observed. v2 uses the deny list above and fails closed on that warning.
 
 On the unified grok build 2.0.13, X search was not available for this account. Set `RADAR_GROK_BIN` to the native 1.0.104 binary. That binary searches X and reports `total_cost_usd`.
