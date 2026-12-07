@@ -177,17 +177,50 @@ class XcheckTests(RootCase):
         self.assertEqual(spread[0]["xcheck"]["status"], "near")
         self.assertIs(spread[0]["verified"], False)
 
-    def test_thousands_commas_and_links_do_not_matter(self) -> None:
-        # item 9
+    def test_thousands_commas_and_t_co_links_do_not_matter(self) -> None:
+        # item 9, review 3 item 5: only t.co links are dropped
         _, rows = self._check_candidates(
             [
                 _candidate("1004", "ada", post_claim="비용은 1000달러였다."),
-                _candidate("1004", "ada", post_claim="비용은 1,000달러였다. https://arxiv.org/abs/2401.00001"),
+                _candidate("1004", "ada", post_claim="비용은 1,000달러였다. https://t.co/zzz"),
                 _candidate("1001", "ada", post_claim="raised scores by 1.7 points. Paper: https://t.co/xyz789"),
                 _candidate("1001", "ada", post_claim="by 1,7 points"),
             ]
         )
         self.assertEqual(self._statuses(rows), ["pass", "pass", "pass", "fail"])
+
+    def test_other_urls_stay_in_the_comparison(self) -> None:
+        _, rows = self._check_candidates(
+            [
+                _candidate("1005", "ada", post_claim="Code: https://github.com/ada/radar"),
+                _candidate("1005", "ada", post_claim="Code: https://github.com/mallory/radar"),
+                _candidate("1004", "ada", post_claim="비용은 1,000달러였다. https://arxiv.org/abs/2401.00001"),
+            ]
+        )
+        self.assertEqual(self._statuses(rows)[0], "pass")
+        self.assertNotEqual(self._statuses(rows)[1], "pass")
+        self.assertNotEqual(self._statuses(rows)[2], "pass")
+
+    def test_an_exact_match_cut_inside_a_number_is_near(self) -> None:
+        # review 3 item 4
+        claims = {
+            "rose 10": "near",
+            "1.7": "near",
+            "1.7 to 11.7 points": "near",
+            "rose 100": "pass",
+            "rose 100%": "pass",
+            "-1.7": "pass",
+            "from -1.7 to 11.7 points": "pass",
+            "11.7 points": "pass",
+            "1.7 points": "near",
+        }
+        _, rows = self._check_candidates([_candidate("1005", "ada", post_claim=claim) for claim in claims])
+        self.assertEqual(dict(zip(claims, self._statuses(rows))), claims)
+        self.assertEqual(rows[0]["xcheck"]["fields"]["quote"]["match"], "boundary")
+
+    def test_one_clean_occurrence_is_enough(self) -> None:
+        _, rows = self._check_candidates([_candidate("1001", "ada", post_claim="1.7 points")])
+        self.assertEqual(self._statuses(rows), ["pass"])
 
     def test_rfc_2822_dates_parse(self) -> None:
         # item 4: the posted_at format seen in the Mac run (post is 2026-12-05 07:12 UTC)

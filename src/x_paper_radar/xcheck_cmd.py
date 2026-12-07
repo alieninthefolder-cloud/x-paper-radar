@@ -44,9 +44,12 @@ NUMBER = re.compile(r"\d+(?:[.,]\d+)*")
 # A comma between digits followed by exactly three digits is a thousands
 # separator: "1,000" and "1000" compare equal, "1,7" stays as written.
 THOUSANDS_COMMA = re.compile(r"(?<=\d),(?=\d{3}(?!\d))")
-# Links are left out of quote comparison: X shows t.co links, the model
-# usually writes the expanded URL.
-LINK = re.compile(r"(?:https?://|\bt\.co/)\S+", re.IGNORECASE)
+# X shows every link as a t.co short link, so only those are left out of the
+# quote comparison. Any other URL in a quote must be in the post.
+LINK = re.compile(r"(?:https?://)?\bt\.co/\S+", re.IGNORECASE)
+# A number as one token, with its sign: "-1.7", "100", "11.7". A sign after a
+# digit or letter is a range or a hyphen, not part of the number.
+NUMBER_TOKEN = re.compile(r"(?:(?<![\w.])[-+])?\d+(?:\.\d+)*")
 
 STATUS_URL = re.compile(
     r"^https?://(?:www\.|mobile\.)?(?:x|twitter)\.com/([A-Za-z0-9_]{1,15})/status/(\d+)(?=$|[/?#])",
@@ -250,13 +253,39 @@ def comparable_text(value: str) -> str:
     return THOUSANDS_COMMA.sub("", text)
 
 
+def _cuts_a_number(text: str, start: int, end: int) -> bool:
+    """True when text[start:end] begins or ends inside a number token."""
+    for token in NUMBER_TOKEN.finditer(text):
+        if token.start() >= end:
+            break
+        if token.end() > start and (start > token.start() or end < token.end()):
+            return True
+    return False
+
+
+def _exact_quote(quote: str, text: str) -> str:
+    """"exact" for a clean occurrence, "boundary" when every one cuts a number, else ""."""
+    found = False
+    start = text.find(quote)
+    while start != -1:
+        found = True
+        if not _cuts_a_number(text, start, start + len(quote)):
+            return "exact"
+        start = text.find(quote, start + 1)
+    return "boundary" if found else ""
+
+
 def _quote_field(claimed: object, post: XPost) -> dict:
     quote = comparable_text(str(claimed or ""))
     if not quote:
         return {"ratio": 0.0, "match": "none", "ok": False}
     text = comparable_text(post.text)
-    if quote in text:
+    exact = _exact_quote(quote, text)
+    if exact == "exact":
         return {"ratio": 1.0, "match": "exact", "ok": True}
+    if exact == "boundary":
+        # Same characters, but "10" out of "100%" or "1.7" out of "-1.7".
+        return {"ratio": 1.0, "match": "boundary", "ok": "near"}
     ratio = round(best_fuzzy_ratio(quote, text), 4)
     # Fuzzy matching forgives "1.7" -> "1.8", so a close match with a number
     # missing from the post is a failure, not "near".

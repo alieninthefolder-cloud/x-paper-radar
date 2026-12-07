@@ -1,0 +1,1 @@
+{"code": 200, "message": "OK", "tweet": {"id": "1005", "text": "Accuracy rose 100% on the benchmark, from -1.7 to 11.7 points. Code: https://github.com/ada/radar", "author": {"screen_name": "ada"}, "likes": 410, "created_at": "Sat Dec 05 07:12:00 +0000 2026", "created_timestamp": 1796454720, "is_note_tweet": false}}
