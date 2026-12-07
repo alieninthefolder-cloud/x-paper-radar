@@ -1,10 +1,12 @@
 import io
+import unittest
 from contextlib import redirect_stdout
 
 from x_paper_radar.check_cmd import draft_claims_sha256
 from x_paper_radar.paths import paper_dir, read_json, write_json
-from x_paper_radar.render_cmd import run_render
+from x_paper_radar.render_cmd import render_trace_page, run_render
 from x_paper_radar.verify_cmd import run_verify
+from x_paper_radar.xcheck_cmd import claim_fingerprint, trace_claim
 
 from tests.support import RootCase
 
@@ -196,3 +198,23 @@ class RenderTests(RootCase):
         self.assertIn("Semantic check not run", captured.getvalue())
         self.assertNotIn("STALE_REASON", text)
         self.assertNotIn("does_not_support", text)
+
+
+class TraceTableTests(unittest.TestCase):
+    def test_trace_table_shows_the_xcheck_status_of_each_row(self) -> None:
+        # item 14: a failed row must not look verified
+        base = {"stage": "news", "source": "@ada", "date": "2026-12-05", "phrase": "p", "url": "https://x.com/ada/status/1001"}
+        fresh = {**base, "xcheck": {"status": "pass", "fingerprint": claim_fingerprint(base["url"], trace_claim(base))}}
+        stale = {**fresh, "phrase": "edited later"}
+        spread = [
+            fresh,
+            {**base, "xcheck": {"status": "fail"}},
+            {**base, "xcheck": {"status": "near"}},
+            {**base, "xcheck": {"status": "unavailable"}},
+            {**base, "url": "https://example.com/a"},
+            stale,
+        ]
+        page = render_trace_page({"title": "T"}, {"term": "t", "definitions": [], "spread": spread})
+        lines = [line for line in page.splitlines() if line.startswith("| ")]
+        self.assertEqual(lines[0], "| stage | source · date | exact phrase | quote marks | shift | xcheck |")
+        self.assertEqual([line.rsplit("|", 2)[1].strip() for line in lines[2:]], ["pass", "fail", "near", "unavailable", "-", "-"])

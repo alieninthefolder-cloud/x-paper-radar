@@ -186,12 +186,12 @@ def _paper_abstract_row(paper: dict, term: str) -> dict | None:
 
 def trace_table_lines(trace: dict) -> list[str]:
     lines = [
-        "| stage | source · date | exact phrase | quote marks | shift |",
-        "| --- | --- | --- | --- | --- |",
+        "| stage | source · date | exact phrase | quote marks | shift | xcheck |",
+        "| --- | --- | --- | --- | --- | --- |",
     ]
     rows = list(_rows(trace))
     if not rows:
-        lines.append("| - | - | - | - | - |")
+        lines.append("| - | - | - | - | - | - |")
     for row in rows:
         lines.append("| " + " | ".join(_cell(part) for part in row) + " |")
     lines.append("")
@@ -349,7 +349,7 @@ def _rows(trace: dict):
             shift = "defines the term" if role == "define" else "qualifies the term"
         else:
             shift = f"FAIL: {item.get('reason', '')}"
-        yield ("paper", _text(item.get("section")), _text(item.get("quote")), "-", shift)
+        yield ("paper", _text(item.get("section")), _text(item.get("quote")), "-", shift, "-")
     spread = trace.get("spread") if isinstance(trace.get("spread"), list) else []
     for item in spread:
         if not isinstance(item, dict):
@@ -364,11 +364,23 @@ def _rows(trace: dict):
             _text(item.get("phrase")),
             marks,
             _text(item.get("shift")),
+            _xcheck_label(item),
         )
 
 
+def _xcheck_label(item: dict) -> str:
+    """pass/near/fail/unavailable, or "-" when unchecked or the row changed since."""
+    result = item.get("xcheck")
+    if not isinstance(result, dict):
+        return "-"
+    status = _text(result.get("status"))
+    if status == "pass" and not trace_row_verified(item):
+        return "-"
+    return status if status in {"pass", "near", "fail", "unavailable"} else "-"
+
+
 def _print_table(trace: dict) -> None:
-    headers = ["stage", "source · date", "exact phrase", "quote marks", "shift"]
+    headers = ["stage", "source · date", "exact phrase", "quote marks", "shift", "xcheck"]
     rows = [list(row) for row in _rows(trace)]
     widths = [len(header) for header in headers]
     for row in rows:
