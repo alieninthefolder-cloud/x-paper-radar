@@ -146,6 +146,47 @@ class XcheckTests(RootCase):
         )
         self.assertEqual(self._statuses(rows), ["pass", "pass", "fail"])
 
+    def test_swapped_numbers_are_near_not_pass(self) -> None:
+        # item 3: Aside's repro, ratio 0.9683 used to pass
+        code, rows = self._check_candidates(
+            [_candidate("1004", "ada", post_claim="정확도는 10% 올랐고 점수는 20점 올랐다.")]
+        )
+        self.assertEqual(code, 0)
+        self.assertEqual(self._statuses(rows), ["near"])
+        self.assertEqual(rows[0]["xcheck"]["fields"]["quote"]["ok"], "near")
+
+    def test_only_an_exact_normalized_substring_passes(self) -> None:
+        _, rows = self._check_candidates(
+            [
+                _candidate("1001", "ada", post_claim="RAISED  scores by 1.7 points"),
+                _candidate("1001", "ada", post_claim="We cut agent cost by 27.7% and raised score by 1.7 points."),
+            ]
+        )
+        self.assertEqual(self._statuses(rows), ["pass", "near"])
+
+    def test_near_trace_row_is_not_verified(self) -> None:
+        folder = self.root / "papers" / "2401.00001"
+        folder.mkdir(parents=True)
+        row = {"stage": "author", "source": "@ada", "date": "2026-12-05", "url": "https://x.com/ada/status/1004"}
+        trace = {"term": "t", "spread": [{**row, "phrase": "정확도는 10% 올랐고 점수는 20점 올랐다."}]}
+        (folder / "trace.json").write_text(json.dumps(trace), encoding="utf-8")
+        main(["xcheck", "2401.00001"])
+        spread = json.loads((folder / "trace.json").read_text(encoding="utf-8"))["spread"]
+        self.assertEqual(spread[0]["xcheck"]["status"], "near")
+        self.assertIs(spread[0]["verified"], False)
+
+    def test_thousands_commas_and_links_do_not_matter(self) -> None:
+        # item 9
+        _, rows = self._check_candidates(
+            [
+                _candidate("1004", "ada", post_claim="비용은 1000달러였다."),
+                _candidate("1004", "ada", post_claim="비용은 1,000달러였다. https://arxiv.org/abs/2401.00001"),
+                _candidate("1001", "ada", post_claim="raised scores by 1.7 points. Paper: https://t.co/xyz789"),
+                _candidate("1001", "ada", post_claim="by 1,7 points"),
+            ]
+        )
+        self.assertEqual(self._statuses(rows), ["pass", "pass", "pass", "fail"])
+
     def test_items_file_is_updated_in_place_without_a_new_key(self) -> None:
         # item 1: draft reads "items" when there is no "chosen" list
         path = self.root / "candidates.json"

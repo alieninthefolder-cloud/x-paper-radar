@@ -38,6 +38,12 @@ DATE_SLACK_DAYS = 1
 # The trace prompt does not fix a date format, so also read written dates.
 DATE_FORMATS = ("%b %d, %Y", "%B %d, %Y", "%d %b %Y", "%d %B %Y")
 NUMBER = re.compile(r"\d+(?:[.,]\d+)*")
+# A comma between digits followed by exactly three digits is a thousands
+# separator: "1,000" and "1000" compare equal, "1,7" stays as written.
+THOUSANDS_COMMA = re.compile(r"(?<=\d),(?=\d{3}(?!\d))")
+# Links are left out of quote comparison: X shows t.co links, the model
+# usually writes the expanded URL.
+LINK = re.compile(r"(?:https?://|\bt\.co/)\S+", re.IGNORECASE)
 
 STATUS_URL = re.compile(
     r"^https?://(?:www\.|mobile\.)?(?:x|twitter)\.com/([A-Za-z0-9_]{1,15})/status/(\d+)",
@@ -150,6 +156,10 @@ def compare(claim: dict, post: XPost | None, read_error: str = "") -> dict:
     elif fields["quote"]["ok"] is None:
         status = "unavailable"
         reason = "quote not in the truncated text this reader returned"
+    elif fields["quote"]["ok"] == "near":
+        # Close but not exact: a reordered or edited quote. Not verified.
+        status = "near"
+        reason = f"quote is not an exact substring (ratio {fields['quote']['ratio']})"
     else:
         status = "pass"
         reason = ""
@@ -193,17 +203,27 @@ def _likes_field(claimed: object, actual: int) -> dict:
     return {"claimed": claimed, "actual": actual, "floor": floor, "ok": actual >= floor}
 
 
+def comparable_text(value: str) -> str:
+    """Normalized text for quote comparison: no links, no thousands commas."""
+    text = LINK.sub(" ", value)
+    text = normalize_text(text)
+    return THOUSANDS_COMMA.sub("", text)
+
+
 def _quote_field(claimed: object, post: XPost) -> dict:
-    quote = normalize_text(str(claimed or ""))
+    quote = comparable_text(str(claimed or ""))
     if not quote:
-        return {"ratio": 0.0, "ok": False}
-    text = normalize_text(post.text)
+        return {"ratio": 0.0, "match": "none", "ok": False}
+    text = comparable_text(post.text)
+    if quote in text:
+        return {"ratio": 1.0, "match": "exact", "ok": True}
     ratio = round(best_fuzzy_ratio(quote, text), 4)
-    # Fuzzy matching forgives "1.7" -> "1.8", so every number must be in the post.
+    # Fuzzy matching forgives "1.7" -> "1.8", so a close match with a number
+    # missing from the post is a failure, not "near".
     numbers_present = set(NUMBER.findall(quote)) <= set(NUMBER.findall(text))
     if ratio >= QUOTE_MATCH_THRESHOLD and numbers_present:
-        return {"ratio": ratio, "ok": True}
-    return {"ratio": ratio, "ok": False if post.text_complete else None}
+        return {"ratio": ratio, "match": "near", "ok": "near"}
+    return {"ratio": ratio, "match": "none", "ok": False if post.text_complete else None}
 
 
 def candidate_claim(item: dict) -> dict:
