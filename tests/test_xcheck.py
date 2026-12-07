@@ -298,15 +298,24 @@ class XcheckTests(RootCase):
         self.assertEqual(self._statuses(rows), ["unavailable"])
         self.assertIsNone(rows[0]["xcheck"]["fields"]["handle"]["ok"])
 
-    def test_trace_source_without_at_is_compared_when_it_is_an_x_name(self) -> None:
+    def test_a_trace_source_without_at_is_a_display_name_and_is_not_compared(self) -> None:
+        # review 3 item 10
         folder = self.root / "papers" / "2401.00001"
         folder.mkdir(parents=True)
-        row = {"stage": "author", "date": "2026-12-05", "phrase": "raised scores by 1.7 points", "url": "https://x.com/i/status/1001"}
-        trace = {"term": "t", "spread": [{**row, "source": "ada"}, {**row, "source": "mallory"}, {**row, "source": "Ada Lovelace"}]}
+        row = {"stage": "author", "date": "2026-12-05", "phrase": "raised scores by 1.7 points"}
+        trace = {
+            "term": "t",
+            "spread": [
+                {**row, "source": "ada", "url": "https://x.com/i/status/1001"},
+                {**row, "source": "@mallory", "url": "https://x.com/i/status/1001"},
+                {**row, "source": "mallory", "url": "https://x.com/ada/status/1001"},
+                {**row, "source": "@Ada", "url": "https://x.com/i/status/1001"},
+            ],
+        }
         (folder / "trace.json").write_text(json.dumps(trace), encoding="utf-8")
         main(["xcheck", "2401.00001"])
         spread = json.loads((folder / "trace.json").read_text(encoding="utf-8"))["spread"]
-        self.assertEqual([item["xcheck"]["status"] for item in spread], ["pass", "fail", "unavailable"])
+        self.assertEqual([item["xcheck"]["status"] for item in spread], ["unavailable", "fail", "pass", "pass"])
 
     def test_like_strings_use_the_shared_count_parser(self) -> None:
         # item 8: live count is 410
@@ -332,18 +341,18 @@ class XcheckTests(RootCase):
         checked = json.loads((folder / "trace.json").read_text(encoding="utf-8"))["spread"][0]
         self.assertTrue(checked["verified"])
         self.assertEqual(len(checked["xcheck"]["fingerprint"]), 64)
-        changes = {
-            "phrase": "raised scores by 9.9 points",
-            "url": "https://x.com/ada/status/1004",
-            "date": "2026-12-04",
-            "source": "@mallory",
-        }
+        edits = [
+            {"phrase": "raised scores by 9.9 points"},
+            {"url": "https://x.com/ada/status/1004"},
+            {"date": "2026-12-04"},
+            {"source": "@mallory"},
+            {"source": "ada"},  # review 3 item 10: the source text is part of the fingerprint
+        ]
         unchanged = normalize_trace({"term": "t", "spread": [dict(checked)]}, {})["spread"]
         self.assertEqual([item["verified"] for item in unchanged if item.get("stage") == "author"], [True])
-        for key, value in changes.items():
-            with self.subTest(key=key):
-                edited = {**checked, key: value}
-                spread = normalize_trace({"term": "t", "spread": [edited]}, {})["spread"]
+        for edit in edits:
+            with self.subTest(edit=edit):
+                spread = normalize_trace({"term": "t", "spread": [{**checked, **edit}]}, {})["spread"]
                 self.assertEqual([item["verified"] for item in spread if item.get("stage") == "author"], [False])
         legacy = {**checked, "xcheck": {**checked["xcheck"]}}
         del legacy["xcheck"]["fingerprint"]

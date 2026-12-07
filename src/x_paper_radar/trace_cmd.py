@@ -11,7 +11,7 @@ from x_paper_radar.prompts import (
     trace_spread_prompt,
 )
 from x_paper_radar.verify_cmd import _check_one, _resolved_section
-from x_paper_radar.xcheck_cmd import trace_row_verified
+from x_paper_radar.xcheck_cmd import claim_fingerprint, trace_claim, trace_row_verified
 
 MAX_DEFINITIONS = 3
 MAX_SPREAD = 8
@@ -369,13 +369,13 @@ def _rows(trace: dict):
 
 
 def _xcheck_label(item: dict) -> str:
-    """pass/near/fail/unavailable, or "-" when unchecked or the row changed since."""
+    """pass/near/fail/unavailable, "stale" when the row changed since xcheck, "-" when unchecked."""
     result = item.get("xcheck")
     if not isinstance(result, dict):
         return "-"
+    if result.get("fingerprint") != claim_fingerprint(item.get("url"), trace_claim(item)):
+        return "stale"
     status = _text(result.get("status"))
-    if status == "pass" and not trace_row_verified(item):
-        return "-"
     return status if status in {"pass", "near", "fail", "unavailable"} else "-"
 
 

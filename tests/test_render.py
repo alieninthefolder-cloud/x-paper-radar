@@ -202,19 +202,27 @@ class RenderTests(RootCase):
 
 class TraceTableTests(unittest.TestCase):
     def test_trace_table_shows_the_xcheck_status_of_each_row(self) -> None:
-        # item 14: a failed row must not look verified
+        # a failed row must not look verified; a changed row is stale whatever its status
         base = {"stage": "news", "source": "@ada", "date": "2026-12-05", "phrase": "p", "url": "https://x.com/ada/status/1001"}
-        fresh = {**base, "xcheck": {"status": "pass", "fingerprint": claim_fingerprint(base["url"], trace_claim(base))}}
-        stale = {**fresh, "phrase": "edited later"}
+        fingerprint = claim_fingerprint(base["url"], trace_claim(base))
+
+        def checked(status: str, **changes: object) -> dict:
+            row = {**base, **changes}
+            return {**row, "xcheck": {"status": status, "fingerprint": fingerprint}}
+
         spread = [
-            fresh,
-            {**base, "xcheck": {"status": "fail"}},
-            {**base, "xcheck": {"status": "near"}},
-            {**base, "xcheck": {"status": "unavailable"}},
+            checked("pass"),
+            checked("fail"),
+            checked("near"),
+            checked("unavailable"),
             {**base, "url": "https://example.com/a"},
-            stale,
+            checked("pass", phrase="edited later"),
+            checked("fail", date="2026-12-06"),
+            checked("pass", source="@mallory"),
+            {**base, "xcheck": {"status": "pass"}},
         ]
         page = render_trace_page({"title": "T"}, {"term": "t", "definitions": [], "spread": spread})
         lines = [line for line in page.splitlines() if line.startswith("| ")]
         self.assertEqual(lines[0], "| stage | source · date | exact phrase | quote marks | shift | xcheck |")
-        self.assertEqual([line.rsplit("|", 2)[1].strip() for line in lines[2:]], ["pass", "fail", "near", "unavailable", "-", "-"])
+        labels = [line.rsplit("|", 2)[1].strip() for line in lines[2:]]
+        self.assertEqual(labels, ["pass", "fail", "near", "unavailable", "-", "stale", "stale", "stale", "stale"])

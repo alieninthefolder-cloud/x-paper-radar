@@ -327,16 +327,17 @@ def candidate_claim(item: dict) -> dict:
 def trace_claim(row: dict) -> dict:
     parts = status_parts(row.get("url"))
     source = str(row.get("source") or "").strip()
-    # A source without "@" still counts when it reads as an X account name.
-    handles = [parts[0] if parts else "", source if X_HANDLE.match(source) else ""]
-    return {"handles": handles, "date": row.get("date"), "likes": None, "quote": row.get("phrase")}
+    # Only "@name" names an account. A source without "@" is a display name.
+    handle = source if source.startswith("@") and X_HANDLE.match(source) else ""
+    return {"handles": [parts[0] if parts else "", handle], "date": row.get("date"), "likes": None, "quote": row.get("phrase"), "source": source}
 
 
 def claim_fingerprint(url: object, claim: dict) -> str:
-    """sha256 of what xcheck compared: url, handles, date and quote."""
+    """sha256 of what xcheck compared: url, source, handles, date and quote."""
     handles = sorted({name.strip().lstrip("@").casefold() for name in claim.get("handles") or [] if isinstance(name, str) and name.strip().lstrip("@")})
     payload = {
         "url": str(url or "").strip(),
+        "source": str(claim.get("source") or "").strip(),
         "handles": handles,
         "date": str(claim.get("date") or "").strip(),
         "quote": str(claim.get("quote") or ""),
