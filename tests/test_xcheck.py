@@ -146,6 +146,23 @@ class XcheckTests(RootCase):
         )
         self.assertEqual(self._statuses(rows), ["pass", "pass", "fail"])
 
+    def test_items_file_is_updated_in_place_without_a_new_key(self) -> None:
+        # item 1: draft reads "items" when there is no "chosen" list
+        path = self.root / "candidates.json"
+        path.write_text(json.dumps({"items": [_candidate("1001", "ada")]}), encoding="utf-8")
+        main(["xcheck", "--candidates", str(path)])
+        document = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual(sorted(document), ["items"])
+        self.assertEqual(self._statuses(document["items"]), ["pass"])
+
+    def test_chosen_file_gets_no_items_key(self) -> None:
+        path = self.root / "candidates.json"
+        path.write_text(json.dumps({"chosen": [_candidate("1001", "ada")], "rejected": []}), encoding="utf-8")
+        main(["xcheck", "--candidates", str(path)])
+        document = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual(sorted(document), ["chosen", "rejected"])
+        self.assertEqual(self._statuses(document["chosen"]), ["pass"])
+
     def test_needs_exactly_one_target(self) -> None:
         self.assertEqual(main(["xcheck"]), 1)
         self.assertEqual(main(["xcheck", "2401.00001", "--candidates"]), 1)

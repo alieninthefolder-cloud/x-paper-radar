@@ -35,3 +35,13 @@ def write_json(path: Path, payload: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     text = json.dumps(payload, ensure_ascii=False, indent=2) + "\n"
     path.write_text(text, encoding="utf-8")
+
+
+def stored_candidates(document: dict) -> list:
+    """The candidate list draft and xcheck read: "chosen", else "items"."""
+    if "chosen" in document and isinstance(document.get("chosen"), list):
+        return document["chosen"]
+    items = document.get("items")
+    if isinstance(items, list):
+        return items
+    return []

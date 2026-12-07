@@ -7,7 +7,7 @@ from x_paper_radar.check_cmd import run_check
 from x_paper_radar.find_cmd import engagement
 from x_paper_radar.grok_cli import GrokCLIError, complete, structured_payload
 from x_paper_radar.ids import base_arxiv_id, canonical_arxiv_id, is_valid_arxiv_id
-from x_paper_radar.paths import paper_dir, project_root, read_json, write_json
+from x_paper_radar.paths import paper_dir, project_root, read_json, stored_candidates, write_json
 from x_paper_radar.prompts import DRAFT_SCHEMA, MAX_SECTION_CHARS, VERDICTS, draft_prompt
 from x_paper_radar.verify_cmd import run_verify
 
@@ -248,7 +248,7 @@ def lookup_post(arxiv_id: str, post_url: str) -> dict | None:
             document = read_json(path)
         except (OSError, ValueError):
             continue
-        items = _stored_candidates(document)
+        items = stored_candidates(document)
         for item in items:
             if not isinstance(item, dict):
                 continue
@@ -372,15 +372,6 @@ def run_draft(
     if verify_code != 0 or check_code != 0:
         return 1
     return 0
-
-
-def _stored_candidates(document: dict) -> list:
-    if "chosen" in document and isinstance(document.get("chosen"), list):
-        return document["chosen"]
-    items = document.get("items")
-    if isinstance(items, list):
-        return items
-    return []
 
 
 def _quote_rows(value: object, text_key: str) -> list[dict]:

@@ -22,7 +22,7 @@ from pathlib import Path
 from x_paper_radar.fetch_cmd import Fetcher
 from x_paper_radar.ids import canonical_arxiv_id, is_valid_arxiv_id
 from x_paper_radar.normalize import QUOTE_MATCH_THRESHOLD, best_fuzzy_ratio, normalize_text
-from x_paper_radar.paths import paper_dir, read_json, runs_dir, write_json
+from x_paper_radar.paths import paper_dir, read_json, runs_dir, stored_candidates, write_json
 
 # Likes only grow, apart from unlikes and deleted accounts. Grok also
 # reports "1.2K" style counts, and rounding to one decimal of K can overstate
@@ -263,9 +263,8 @@ def run_xcheck(arxiv_id: str | None, candidates: str | None, get: Getter | None 
             print(f"missing {path}", file=sys.stderr)
             return 1
         document = read_json(path)
-        chosen = document.get("chosen") if isinstance(document.get("chosen"), list) else []
-        checked = check_rows(chosen, "post_url", candidate_claim, get)
-        document["items"] = chosen
+        # Update the list draft reads in place; never add a key.
+        checked = check_rows(stored_candidates(document), "post_url", candidate_claim, get)
     else:
         if not is_valid_arxiv_id(arxiv_id):
             print(f"invalid arxiv id: {arxiv_id!r}", file=sys.stderr)
