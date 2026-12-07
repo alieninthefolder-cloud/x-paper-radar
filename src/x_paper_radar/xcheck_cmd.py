@@ -208,20 +208,34 @@ def _date_field(claimed: object, actual: date) -> dict:
     return {"claimed": text, "claimed_day": day.isoformat(), "zoned": zoned, "actual": actual.isoformat(), "ok": ok}
 
 
+# RFC 2822 date-time with a known zone. "-0000" (unknown zone) and zone names
+# outside this list do not match, so the date fails instead of passing as local.
+RFC_2822 = re.compile(
+    r"(?:[A-Za-z]{3}, )?\d{1,2} [A-Za-z]{3} \d{4} \d{2}:\d{2}(?::\d{2})? "
+    r"(?:[+-](?!0000$)\d{4}|UTC|UT|GMT|[ECMP][SD]T)",
+    re.ASCII,
+)
+
+
 def parse_claimed_date(text: str) -> tuple[date, bool] | None:
     """(day, zoned): the UTC day when the string carries a zone, else its own day.
 
-    The whole string must parse: ISO 8601, RFC 2822 (the X API's
-    "Fri, 04 Dec 2026 19:21:03 GMT"), or a written date such as "Dec 5, 2026".
+    The whole string must parse: ISO 8601, RFC 2822 with a known zone (the X
+    API's "Fri, 04 Dec 2026 19:21:03 GMT"), or a written date such as
+    "Dec 5, 2026". Trailing text, unknown zones and out-of-range conversions
+    return None.
     """
     try:
         return _day_and_zone(datetime.fromisoformat(text))
     except ValueError:
         pass
-    try:
-        return _day_and_zone(email.utils.parsedate_to_datetime(text))
-    except (TypeError, ValueError, IndexError):
-        pass
+    except OverflowError:
+        return None
+    if RFC_2822.fullmatch(text):
+        try:
+            return _day_and_zone(email.utils.parsedate_to_datetime(text))
+        except (TypeError, ValueError, IndexError, OverflowError):
+            return None
     for pattern in DATE_FORMATS:
         try:
             return datetime.strptime(text, pattern).date(), False

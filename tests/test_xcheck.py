@@ -247,6 +247,33 @@ class XcheckTests(RootCase):
         )
         self.assertEqual(self._statuses(rows), ["pass", "fail", "pass", "fail", "pass", "pass"])
 
+    def test_trailing_text_and_unknown_zones_fail_the_date(self) -> None:
+        # review 3 item 6: post is 2026-12-05 07:12 UTC
+        _, rows = self._check_candidates(
+            [
+                _candidate("1001", "ada", posted_at="Sat, 05 Dec 2026 07:12:00 GMT"),
+                _candidate("1001", "ada", posted_at="Sat, 05 Dec 2026 07:12:00 EST"),
+                _candidate("1001", "ada", posted_at="Sat, 05 Dec 2026 07:12:00 GMT and more"),
+                _candidate("1001", "ada", posted_at="Sat, 05 Dec 2026 07:12:00 XYZ"),
+                _candidate("1001", "ada", posted_at="Sat, 05 Dec 2026 07:12:00 -0000"),
+                _candidate("1001", "ada", posted_at="Sat, 05 Dec 2026 07:12:00"),
+                _candidate("1001", "ada", posted_at="2026-12-05T07:12:00Z extra"),
+            ]
+        )
+        self.assertEqual(self._statuses(rows), ["pass", "pass", "fail", "fail", "fail", "fail", "fail"])
+        self.assertIsNone(rows[3]["xcheck"]["fields"]["date"]["claimed_day"])
+
+    def test_a_date_that_overflows_on_conversion_fails_only_that_row(self) -> None:
+        _, rows = self._check_candidates(
+            [
+                _candidate("1001", "ada", posted_at="9999-12-31T23:59:59-23:59"),
+                _candidate("1001", "ada", posted_at="Fri, 31 Dec 9999 23:59:59 -2359"),
+                _candidate("1001", "ada"),
+            ]
+        )
+        self.assertEqual(self._statuses(rows), ["fail", "fail", "pass"])
+        self.assertIs(rows[0]["xcheck"]["fields"]["date"]["ok"], False)
+
     def test_the_whole_date_string_must_parse(self) -> None:
         _, rows = self._check_candidates([_candidate("1001", "ada", posted_at="2026-12-05 sometime")])
         self.assertEqual(self._statuses(rows), ["fail"])

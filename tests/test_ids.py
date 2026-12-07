@@ -33,6 +33,24 @@ class CountTests(unittest.TestCase):
         for value, expected in cases.items():
             self.assertEqual(parse_count(value), expected, value)
 
+    def test_only_proper_thousands_grouping_is_read(self) -> None:
+        # review 3 item 7
+        for value in ("1,00", "12,34,567", "1,2K", ",100", "1,0000", "1,000,", "1,000.5", "1 000"):
+            self.assertIsNone(parse_count(value), value)
+        self.assertEqual(parse_count("1,000"), 1000)
+        self.assertEqual(parse_count("1,234,567"), 1234567)
+        self.assertEqual(parse_count("999"), 999)
+
+    def test_k_and_m_fractions_are_exact_integers(self) -> None:
+        cases = {"1.1K": 1100, "4.35K": 4350, "1.15M": 1150000, "0.0015M": 1500, "2.675K": 2675, "1.0K": 1000}
+        for value, expected in cases.items():
+            self.assertEqual(parse_count(value), expected, value)
+        self.assertIsNone(parse_count("2.5555K"))
+
+    def test_overlong_or_non_ascii_numbers_are_unreadable(self) -> None:
+        for value in ("9" * 30, "1" + "0" * 20 + "K", 10**30, 1e300, "\u0663\u0664", "1e5"):
+            self.assertIsNone(parse_count(value), value)
+
     def test_negative_or_unreadable_is_none(self) -> None:
         for value in (-1, "-5", "lots", "", None, True, "1.2.3K", float("nan"), float("inf"), [1]):
             self.assertIsNone(parse_count(value), value)
