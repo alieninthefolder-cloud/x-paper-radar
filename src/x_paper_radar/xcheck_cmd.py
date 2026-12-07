@@ -48,7 +48,7 @@ THOUSANDS_COMMA = re.compile(r"(?<=\d),(?=\d{3}(?!\d))")
 LINK = re.compile(r"(?:https?://|\bt\.co/)\S+", re.IGNORECASE)
 
 STATUS_URL = re.compile(
-    r"^https?://(?:www\.|mobile\.)?(?:x|twitter)\.com/([A-Za-z0-9_]{1,15})/status/(\d+)",
+    r"^https?://(?:www\.|mobile\.)?(?:x|twitter)\.com/([A-Za-z0-9_]{1,15})/status/(\d+)(?=$|[/?#])",
     re.IGNORECASE,
 )
 
@@ -65,6 +65,7 @@ class XPost:
     text: str
     text_complete: bool
     source: str
+    status_id: str = ""
 
 
 def status_parts(url: object) -> tuple[str, str] | None:
@@ -99,6 +100,7 @@ def parse_fxtwitter(data: object) -> XPost | None:
         text=str(tweet.get("text") or ""),
         text_complete=True,
         source="fxtwitter",
+        status_id=str(tweet.get("id") or ""),
     )
 
 
@@ -117,6 +119,7 @@ def parse_syndication(data: object) -> XPost | None:
         text=html.unescape(str(data.get("text") or "")),
         text_complete="note_tweet" not in data,
         source="syndication",
+        status_id=str(data.get("id_str") or ""),
     )
 
 
@@ -134,8 +137,13 @@ def read_post(status_id: str, get: Getter) -> tuple[XPost | None, str]:
             continue
         try:
             post = parse(json.loads(body)) if status == 200 else None
-        except json.JSONDecodeError:
-            post = None
+        except (ValueError, TypeError, KeyError, AttributeError, OverflowError, OSError) as exc:
+            # A malformed reply fails this reader only; JSONDecodeError is a ValueError.
+            reasons.append(f"{url}: unreadable reply ({type(exc).__name__}: {exc})")
+            continue
+        if post is not None and post.status_id and post.status_id != status_id:
+            reasons.append(f"{url}: reply is for post {post.status_id}, not {status_id}")
+            continue
         if post is not None:
             return post, ""
         reasons.append(f"{url}: HTTP {status}, no post in the body")

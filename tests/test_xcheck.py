@@ -1,9 +1,11 @@
 import json
 import os
+import unittest
 from pathlib import Path
 
 from x_paper_radar.cli import main
 from x_paper_radar.trace_cmd import normalize_trace
+from x_paper_radar.xcheck_cmd import read_post, status_parts
 
 from tests.support import RootCase
 
@@ -279,3 +281,60 @@ class XcheckTests(RootCase):
     def test_needs_exactly_one_target(self) -> None:
         self.assertEqual(main(["xcheck"]), 1)
         self.assertEqual(main(["xcheck", "2401.00001", "--candidates"]), 1)
+
+
+def _fx_body(status_id: str, **tweet: object) -> str:
+    base = {"id": status_id, "text": "hello", "author": {"screen_name": "ada"}, "likes": 5, "created_timestamp": 1796454720}
+    base.update(tweet)
+    return json.dumps({"tweet": base})
+
+
+def _syn_body(status_id: str) -> str:
+    return json.dumps(
+        {"id_str": status_id, "favorite_count": 6, "created_at": "2026-12-05T04:32:32.000Z", "text": "hello", "user": {"screen_name": "ada"}}
+    )
+
+
+class ReaderTests(unittest.TestCase):
+    def test_status_id_must_end_at_a_boundary(self) -> None:
+        # item 11
+        self.assertIsNone(status_parts("https://x.com/ada/status/1001bogus"))
+        self.assertIsNone(status_parts("https://x.com/ada/status/1001_2"))
+        for url in (
+            "https://x.com/ada/status/1001",
+            "https://x.com/ada/status/1001?s=20",
+            "https://x.com/ada/status/1001/photo/1",
+            "https://x.com/ada/status/1001#m",
+        ):
+            self.assertEqual(status_parts(url), ("ada", "1001"), url)
+
+    def test_a_reply_for_another_post_moves_to_the_next_reader(self) -> None:
+        def get(url: str) -> tuple[int, str]:
+            return (200, _fx_body("9999")) if "fxtwitter" in url else (200, _syn_body("1001"))
+
+        post, _ = read_post("1001", get)
+        self.assertEqual(post.source, "syndication")
+
+        def wrong_everywhere(url: str) -> tuple[int, str]:
+            return (200, _fx_body("9999")) if "fxtwitter" in url else (200, _syn_body("9999"))
+
+        post, reason = read_post("1001", wrong_everywhere)
+        self.assertIsNone(post)
+        self.assertIn("9999", reason)
+
+    def test_a_parse_error_fails_only_that_reader(self) -> None:
+        # item 12: a huge timestamp raises OverflowError in datetime.fromtimestamp
+        def get(url: str) -> tuple[int, str]:
+            return (200, _fx_body("1001", created_timestamp=10**20)) if "fxtwitter" in url else (200, _syn_body("1001"))
+
+        post, _ = read_post("1001", get)
+        self.assertEqual(post.source, "syndication")
+
+        def bad_everywhere(url: str) -> tuple[int, str]:
+            if "fxtwitter" in url:
+                return (200, _fx_body("1001", created_timestamp=10**20))
+            return (200, json.dumps({"favorite_count": 1, "created_at": ["not", "a", "date"]}))
+
+        post, reason = read_post("1001", bad_everywhere)
+        self.assertIsNone(post)
+        self.assertIn("fxtwitter", reason)
