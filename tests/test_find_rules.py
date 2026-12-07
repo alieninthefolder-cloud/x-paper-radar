@@ -216,6 +216,36 @@ class PartitionTests(unittest.TestCase):
             [("ada", "unsupported_arxiv_id"), ("bob", "unsupported_arxiv_id"), ("cara", "no_arxiv")],
         )
 
+    def test_a_url_with_an_old_style_id_is_unsupported_even_with_a_new_style_model_id(self) -> None:
+        # review 3 item 11: never swap in the model's id for the paper the URL names
+        chosen, rejected = partition_candidates(
+            [
+                _post("ada", "https://arxiv.org/abs/hep-th/9901001", likes=999, arxiv_id="2401.00001"),
+                _post("bob", "https://arxiv.org/pdf/math.GT/0309136v2.pdf", likes=999, arxiv_id="2401.00002"),
+            ],
+            _radar(),
+            limit=10,
+        )
+        self.assertEqual(chosen, [])
+        self.assertEqual([item["reason"] for item in rejected], ["unsupported_arxiv_id", "unsupported_arxiv_id"])
+        self.assertEqual([item["fetchable"] for item in rejected], [False, False])
+
+    def test_a_url_id_that_differs_from_the_model_id_is_a_conflict(self) -> None:
+        chosen, rejected = partition_candidates(
+            [
+                _post("ada", "https://arxiv.org/abs/2401.00001", likes=999, arxiv_id="2401.00002"),
+                _post("bob", "https://arxiv.org/abs/2401.00003v2", likes=999, arxiv_id="2401.00003"),
+                _post("cara", "https://arxiv.org/abs/2401.00004", likes=999, arxiv_id="hep-th/9901001"),
+                _post("dan", "https://arxiv.org/abs/2401.00005", likes=999, arxiv_id=""),
+            ],
+            _radar(),
+            limit=10,
+        )
+        self.assertEqual([item["author_handle"] for item in chosen], ["bob", "dan"])
+        self.assertEqual([(item["author_handle"], item["reason"]) for item in rejected], [("ada", "arxiv_id_conflict"), ("cara", "arxiv_id_conflict")])
+        self.assertEqual(rejected[0]["arxiv_id"], "2401.00001")
+        self.assertFalse(rejected[0]["fetchable"])
+
     def test_threshold_uses_likes_only_and_the_allowlist_floor(self) -> None:
         config = _radar()
         chosen, rejected = partition_candidates(
@@ -250,7 +280,7 @@ class PartitionTests(unittest.TestCase):
                     "high",
                     "https://alphaxiv.org/abs/2401.00001",
                     likes=500,
-                    arxiv_id="9999.99999",
+                    arxiv_id="2401.00001v2",
                 ),
                 _post("first", "https://www.Lab.example.edu/post/", likes=400, claim="first"),
                 _post("second", "https://lab.example.edu/post#section", likes=400, claim="second"),

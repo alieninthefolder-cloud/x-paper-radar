@@ -5,7 +5,7 @@ from urllib.parse import urlsplit, urlunsplit
 
 from x_paper_radar.config import RadarConfig, load_config
 from x_paper_radar.grok_cli import GrokCLIError, complete, structured_payload
-from x_paper_radar.ids import as_int, canonical_arxiv_id, is_old_style_arxiv_id, is_valid_arxiv_id
+from x_paper_radar.ids import as_int, base_arxiv_id, canonical_arxiv_id, is_old_style_arxiv_id, is_valid_arxiv_id
 from x_paper_radar.paths import runs_dir, write_json
 from x_paper_radar.prompts import FIND_SCHEMA, find_prompt
 
@@ -126,13 +126,25 @@ def resolved_arxiv_id(raw_id: object, paper_url: str) -> str:
 _OLD_ARXIV_PATH = re.compile(r"^/(?:abs|pdf)/(.+?)(?:\.pdf)?$", re.IGNORECASE)
 
 
-def has_old_style_arxiv_id(raw_id: object, paper_url: str) -> bool:
-    """True for a pre-2007 arXiv id (hep-th/9901001), which find does not support."""
-    if is_old_style_arxiv_id(raw_id):
-        return True
+def arxiv_id_problem(raw_id: object, paper_url: str) -> str:
+    """Why the paper's arXiv id cannot be trusted, or "".
+
+    "unsupported_arxiv_id": a pre-2007 id (hep-th/9901001) names the paper, in
+    the URL or the model's field. "arxiv_id_conflict": the URL and the model
+    name different papers. The model's id never replaces the URL's.
+    """
     parts = urlsplit(paper_url)
     match = _OLD_ARXIV_PATH.match(parts.path) if parts.netloc.casefold() in _ARXIV_HOSTS else None
-    return match is not None and is_old_style_arxiv_id(match.group(1))
+    if match is not None and is_old_style_arxiv_id(match.group(1)):
+        return "unsupported_arxiv_id"
+    from_url = extract_arxiv_id(paper_url)
+    model_new = isinstance(raw_id, str) and is_valid_arxiv_id(raw_id)
+    model_old = is_old_style_arxiv_id(raw_id)
+    if from_url and (model_old or (model_new and base_arxiv_id(raw_id) != base_arxiv_id(from_url))):
+        return "arxiv_id_conflict"
+    if not from_url and not model_new and model_old:
+        return "unsupported_arxiv_id"
+    return ""
 
 
 def compute_score(likes: int, reposts: int, allowlisted: bool, author: bool) -> int | float:
@@ -175,7 +187,8 @@ def partition_candidates(
         paper_url = normalize_paper_url(raw.get("paper_url"))
         if not paper_url:
             continue
-        arxiv_id = resolved_arxiv_id(raw.get("arxiv_id"), paper_url)
+        problem = arxiv_id_problem(raw.get("arxiv_id"), paper_url)
+        arxiv_id = "" if problem == "unsupported_arxiv_id" else resolved_arxiv_id(raw.get("arxiv_id"), paper_url)
         allowlisted = handle_key(handle) in allow
         author = as_bool(raw.get("is_author_post"))
         likes = as_int(raw.get("likes"))
@@ -197,12 +210,11 @@ def partition_candidates(
             "is_author_post": author,
             "has_claim": as_bool(raw.get("has_claim")),
             "engagement_source": source,
-            "fetchable": bool(arxiv_id),
+            "fetchable": bool(arxiv_id) and not problem,
             "score": compute_score(likes, reposts, allowlisted, author),
         }
-        if not arxiv_id:
-            reason = "unsupported_arxiv_id" if has_old_style_arxiv_id(raw.get("arxiv_id"), paper_url) else "no_arxiv"
-            rejected.append({**item, "reason": reason})
+        if problem or not arxiv_id:
+            rejected.append({**item, "reason": problem or "no_arxiv"})
             continue
         floor = config.min_likes_allowlist if allowlisted else config.min_likes_general
         if likes < floor:
