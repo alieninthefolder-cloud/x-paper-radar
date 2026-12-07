@@ -170,6 +170,24 @@ class PartitionTests(unittest.TestCase):
         self.assertEqual(chosen, [])
         self.assertEqual(rejected, [])
 
+    def test_drops_posts_without_an_arxiv_id_as_no_arxiv(self) -> None:
+        chosen, rejected = partition_candidates(
+            [
+                _post("ada", "https://doi.org/10.1000/xyz", likes=99999),
+                _post("bob", "https://lab.example.edu/post", likes=99999, arxiv_id="not-an-id"),
+                _post("cara", "https://lab.example.edu/post", likes=10),
+                _post("dan", "https://lab.example.edu/blog", likes=300, arxiv_id="2401.00005"),
+            ],
+            _radar(),
+            limit=10,
+        )
+        self.assertEqual([item["author_handle"] for item in chosen], ["dan"])
+        self.assertEqual(
+            [(item["author_handle"], item["reason"]) for item in rejected],
+            [("ada", "no_arxiv"), ("bob", "no_arxiv"), ("cara", "no_arxiv")],
+        )
+        self.assertEqual(rejected[0]["paper_url"], "https://doi.org/10.1000/xyz")
+
     def test_threshold_uses_likes_only_and_the_allowlist_floor(self) -> None:
         config = _radar()
         chosen, rejected = partition_candidates(
@@ -191,9 +209,9 @@ class PartitionTests(unittest.TestCase):
         reasons = {item["author_handle"]: item["reason"] for item in rejected}
         self.assertEqual(reasons["dair_ai"], "below_threshold")
         self.assertEqual(reasons["bob"], "below_threshold")
-        self.assertEqual(reasons["cara"], "below_threshold")
+        self.assertEqual(reasons["cara"], "no_arxiv")
 
-    def test_sorts_by_score_and_dedupes_by_id_or_url(self) -> None:
+    def test_sorts_by_score_and_dedupes_by_arxiv_id(self) -> None:
         config = _radar()
         chosen, rejected = partition_candidates(
             [
@@ -214,17 +232,15 @@ class PartitionTests(unittest.TestCase):
         )
         self.assertEqual(
             [item["author_handle"] for item in chosen],
-            ["high", "dair_ai", "stranger", "first"],
+            ["high", "dair_ai", "stranger"],
         )
         self.assertEqual(chosen[0]["arxiv_id"], "2401.00001")
         self.assertEqual(chosen[0]["score"], 500)
         self.assertEqual(chosen[1]["score"], 450)
-        blog = next(item for item in chosen if item["author_handle"] == "first")
-        self.assertEqual(blog["paper_url"], "https://lab.example.edu/post")
-        self.assertEqual(blog["post_claim"], "first")
         reasons = {item["author_handle"]: item["reason"] for item in rejected}
         self.assertEqual(reasons["low"], "duplicate")
-        self.assertEqual(reasons["second"], "duplicate")
+        self.assertEqual(reasons["first"], "no_arxiv")
+        self.assertEqual(reasons["second"], "no_arxiv")
 
     def test_equal_score_keeps_the_first_post(self) -> None:
         chosen, _ = partition_candidates(

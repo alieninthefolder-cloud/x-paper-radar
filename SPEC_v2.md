@@ -31,6 +31,7 @@ Evidence from a survey of X (Dec 2026): high-engagement paper posts often put th
      items below threshold are kept in `rejected` with reason (not shown in the table);
    - score = likes + 2*reposts, x1.5 if allowlisted, x1.3 if is_author_post; sort desc; dedupe by arxiv_id or paper_url;
    - `fetchable` = arxiv_id non-empty.
+   - items with a paper_url but no arXiv id go to `rejected` with reason `no_arxiv` (code filter, not a prompt rule).
    - Table shows: score, handle, likes, fetchable, has_claim, claim (truncated).
    - Write `runs/<date>/candidates.json` with `chosen`, `rejected`, and the config used.
    Note in README that counts come from Grok's X search tool output, not from the X API.

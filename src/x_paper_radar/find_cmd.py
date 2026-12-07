@@ -188,6 +188,9 @@ def partition_candidates(
             "fetchable": bool(arxiv_id),
             "score": compute_score(likes, reposts, allowlisted, author),
         }
+        if not arxiv_id:
+            rejected.append({**item, "reason": "no_arxiv"})
+            continue
         floor = config.min_likes_allowlist if allowlisted else config.min_likes_general
         if likes < floor:
             rejected.append({**item, "reason": "below_threshold"})
@@ -197,7 +200,7 @@ def partition_candidates(
     chosen: list[dict] = []
     seen: set[str] = set()
     for item in kept:
-        key = item["arxiv_id"] or item["paper_url"]
+        key = item["arxiv_id"]
         if key in seen:
             rejected.append({**item, "reason": "duplicate"})
             continue
