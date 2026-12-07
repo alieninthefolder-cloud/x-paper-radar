@@ -2,12 +2,19 @@ import math
 import re
 
 ARXIV_ID_RE = re.compile(r"^\d{4}\.\d{4,5}(v\d+)?$")
+# Pre-2007 ids such as hep-th/9901001 or math.GT/0309136v2. Recognised only
+# so find can say "unsupported" instead of "no arXiv id"; nothing reads them.
+OLD_ARXIV_ID_RE = re.compile(r"^[a-z]+(?:-[a-z]+)*(?:\.[A-Z]{2})?/\d{7}(?:v\d+)?$")
 
 
 def is_valid_arxiv_id(value: object) -> bool:
     if not isinstance(value, str):
         return False
     return ARXIV_ID_RE.fullmatch(value.strip()) is not None
+
+
+def is_old_style_arxiv_id(value: object) -> bool:
+    return isinstance(value, str) and OLD_ARXIV_ID_RE.fullmatch(value.strip()) is not None
 
 
 def canonical_arxiv_id(value: str) -> str:

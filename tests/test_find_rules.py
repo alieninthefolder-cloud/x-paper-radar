@@ -199,6 +199,23 @@ class PartitionTests(unittest.TestCase):
         self.assertEqual(rejected, [])
         self.assertEqual(chosen[0]["likes"], 1200)
 
+    def test_old_style_arxiv_ids_are_unsupported_not_missing(self) -> None:
+        # item 13: hep-th/9901001 is a real arXiv id the pipeline does not read
+        chosen, rejected = partition_candidates(
+            [
+                _post("ada", "https://arxiv.org/abs/hep-th/9901001", likes=999),
+                _post("bob", "https://lab.example.edu/post", likes=999, arxiv_id="math.GT/0309136v2"),
+                _post("cara", "https://doi.org/10.1000/xyz", likes=999),
+            ],
+            _radar(),
+            limit=10,
+        )
+        self.assertEqual(chosen, [])
+        self.assertEqual(
+            [(item["author_handle"], item["reason"]) for item in rejected],
+            [("ada", "unsupported_arxiv_id"), ("bob", "unsupported_arxiv_id"), ("cara", "no_arxiv")],
+        )
+
     def test_threshold_uses_likes_only_and_the_allowlist_floor(self) -> None:
         config = _radar()
         chosen, rejected = partition_candidates(

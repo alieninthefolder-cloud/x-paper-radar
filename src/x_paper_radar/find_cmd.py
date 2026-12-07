@@ -5,7 +5,7 @@ from urllib.parse import urlsplit, urlunsplit
 
 from x_paper_radar.config import RadarConfig, load_config
 from x_paper_radar.grok_cli import GrokCLIError, complete, structured_payload
-from x_paper_radar.ids import as_int, canonical_arxiv_id, is_valid_arxiv_id
+from x_paper_radar.ids import as_int, canonical_arxiv_id, is_old_style_arxiv_id, is_valid_arxiv_id
 from x_paper_radar.paths import runs_dir, write_json
 from x_paper_radar.prompts import FIND_SCHEMA, find_prompt
 
@@ -123,6 +123,18 @@ def resolved_arxiv_id(raw_id: object, paper_url: str) -> str:
     return ""
 
 
+_OLD_ARXIV_PATH = re.compile(r"^/(?:abs|pdf)/(.+?)(?:\.pdf)?$", re.IGNORECASE)
+
+
+def has_old_style_arxiv_id(raw_id: object, paper_url: str) -> bool:
+    """True for a pre-2007 arXiv id (hep-th/9901001), which find does not support."""
+    if is_old_style_arxiv_id(raw_id):
+        return True
+    parts = urlsplit(paper_url)
+    match = _OLD_ARXIV_PATH.match(parts.path) if parts.netloc.casefold() in _ARXIV_HOSTS else None
+    return match is not None and is_old_style_arxiv_id(match.group(1))
+
+
 def compute_score(likes: int, reposts: int, allowlisted: bool, author: bool) -> int | float:
     score = float(likes + 2 * reposts)
     if allowlisted:
@@ -189,7 +201,8 @@ def partition_candidates(
             "score": compute_score(likes, reposts, allowlisted, author),
         }
         if not arxiv_id:
-            rejected.append({**item, "reason": "no_arxiv"})
+            reason = "unsupported_arxiv_id" if has_old_style_arxiv_id(raw.get("arxiv_id"), paper_url) else "no_arxiv"
+            rejected.append({**item, "reason": reason})
             continue
         floor = config.min_likes_allowlist if allowlisted else config.min_likes_general
         if likes < floor:
