@@ -9,6 +9,7 @@ from x_paper_radar.grok_cli import GrokCLIError
 from x_paper_radar.render_cmd import run_render
 from x_paper_radar.trace_cmd import run_trace
 from x_paper_radar.verify_cmd import run_verify
+from x_paper_radar.xcheck_cmd import run_xcheck
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -69,6 +70,17 @@ def main(argv: list[str] | None = None) -> int:
             reprocess=args.reprocess,
         )
     )
+
+    xcheck = sub.add_parser("xcheck", help="compare saved X rows with the live post (no login)")
+    xcheck.add_argument("arxiv_id", nargs="?", default=None, help="check papers/ID/trace.json")
+    xcheck.add_argument(
+        "--candidates",
+        nargs="?",
+        const="",
+        default=None,
+        help="check a candidates.json (default runs/<today>/candidates.json)",
+    )
+    xcheck.set_defaults(func=lambda args: run_xcheck(args.arxiv_id, args.candidates))
 
     render = sub.add_parser("render", help="write index.md for a verified draft")
     render.add_argument("arxiv_id")

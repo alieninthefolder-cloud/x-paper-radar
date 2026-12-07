@@ -127,7 +127,8 @@ def normalize_trace(trace: dict, paper: dict) -> dict:
         if stage.casefold() == "paper_abstract":
             continue
         row = dict(item)
-        row["verified"] = False
+        xcheck = row.get("xcheck")
+        row["verified"] = isinstance(xcheck, dict) and xcheck.get("status") == "pass"
         if stage.casefold() == "author":
             url = spread_url(row.get("url"))
             row["stage"] = "author"

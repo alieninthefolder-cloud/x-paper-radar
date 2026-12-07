@@ -1,0 +1,128 @@
+import json
+import os
+from pathlib import Path
+
+from x_paper_radar.cli import main
+from x_paper_radar.trace_cmd import normalize_trace
+
+from tests.support import RootCase
+
+FIXTURES = Path(__file__).resolve().parent / "fixtures" / "x"
+
+
+def _candidate(status_id: str, handle: str, **overrides: object) -> dict:
+    item = {
+        "post_url": f"https://x.com/{handle}/status/{status_id}",
+        "author_handle": handle,
+        "posted_at": "2026-12-05T07:12:00Z",
+        "arxiv_id": "2401.00001",
+        "post_claim": "We cut agent cost by 27.7% and raised scores by 1.7 points.",
+        "likes": 400,
+    }
+    item.update(overrides)
+    return item
+
+
+class XcheckTests(RootCase):
+    def setUp(self) -> None:
+        super().setUp()
+        self._saved_fixtures = os.environ.get("RADAR_X_FIXTURES")
+        os.environ["RADAR_X_FIXTURES"] = str(FIXTURES)
+
+    def tearDown(self) -> None:
+        if self._saved_fixtures is None:
+            os.environ.pop("RADAR_X_FIXTURES", None)
+        else:
+            os.environ["RADAR_X_FIXTURES"] = self._saved_fixtures
+        super().tearDown()
+
+    def _check_candidates(self, chosen: list[dict]) -> tuple[int, list[dict]]:
+        path = self.root / "candidates.json"
+        path.write_text(json.dumps({"chosen": chosen}), encoding="utf-8")
+        code = main(["xcheck", "--candidates", str(path)])
+        return code, json.loads(path.read_text(encoding="utf-8"))["chosen"]
+
+    def _statuses(self, rows: list[dict]) -> list[str]:
+        return [row["xcheck"]["status"] for row in rows]
+
+    def test_matching_candidate_passes(self) -> None:
+        code, rows = self._check_candidates([_candidate("1001", "ada")])
+        self.assertEqual(code, 0)
+        self.assertEqual(self._statuses(rows), ["pass"])
+        self.assertEqual(rows[0]["xcheck"]["source"], "fxtwitter")
+
+    def test_each_wrong_field_fails_the_row(self) -> None:
+        cases = {
+            "handle": {"author_handle": "mallory"},
+            "date": {"posted_at": "2026-11-20"},
+            "likes": {"likes": 600},
+            "quote": {"post_claim": "This doubles benchmark scores."},
+        }
+        for field, overrides in cases.items():
+            with self.subTest(field=field):
+                code, rows = self._check_candidates([_candidate("1001", "ada", **overrides)])
+                self.assertEqual(code, 1)
+                self.assertEqual(self._statuses(rows), ["fail"])
+                self.assertIs(rows[0]["xcheck"]["fields"][field]["ok"], False)
+
+    def test_like_tolerance_allows_a_five_percent_drop_and_any_growth(self) -> None:
+        # live count is 410
+        _, rows = self._check_candidates(
+            [
+                _candidate("1001", "ada", likes=431),
+                _candidate("1001", "ada", likes=432),
+                _candidate("1001", "ada", likes=10),
+            ]
+        )
+        self.assertEqual(self._statuses(rows), ["pass", "fail", "pass"])
+
+    def test_date_allows_one_day_either_side(self) -> None:
+        _, rows = self._check_candidates(
+            [
+                _candidate("1001", "ada", posted_at="2026-12-06"),
+                _candidate("1001", "ada", posted_at="2026-12-07"),
+            ]
+        )
+        self.assertEqual(self._statuses(rows), ["pass", "fail"])
+
+    def test_truncated_text_leaves_a_missing_quote_unavailable(self) -> None:
+        _, rows = self._check_candidates(
+            [
+                _candidate("1002", "grace", likes=700, post_claim="A co-discovery pattern & a cheap proxy evaluator."),
+                _candidate("1002", "grace", likes=700, post_claim="A sentence from the hidden end of the post."),
+            ]
+        )
+        self.assertEqual(self._statuses(rows), ["pass", "unavailable"])
+        self.assertEqual(rows[0]["xcheck"]["source"], "syndication")
+
+    def test_unreadable_post_is_unavailable_and_not_a_failure(self) -> None:
+        code, rows = self._check_candidates([_candidate("1003", "ada")])
+        self.assertEqual(code, 0)
+        self.assertEqual(self._statuses(rows), ["unavailable"])
+        self.assertIn("HTTP 404", rows[0]["xcheck"]["reason"])
+
+    def test_trace_rows_get_verified_only_when_the_post_matches(self) -> None:
+        folder = self.root / "papers" / "2401.00001"
+        folder.mkdir(parents=True)
+        row = {"stage": "author", "source": "@ada", "date": "2026-12-05", "phrase": "raised scores by 1.7 points", "verified": False}
+        trace = {
+            "term": "cost",
+            "definitions": [],
+            "spread": [
+                {**row, "url": "https://x.com/ada/status/1001?s=20"},
+                {**row, "url": "https://x.com/ada/status/1001", "phrase": "cost is gone"},
+                {**row, "stage": "news", "source": "Daily", "url": "https://example.com/a"},
+            ],
+        }
+        (folder / "trace.json").write_text(json.dumps(trace), encoding="utf-8")
+        code = main(["xcheck", "2401.00001"])
+        self.assertEqual(code, 1)
+        spread = json.loads((folder / "trace.json").read_text(encoding="utf-8"))["spread"]
+        self.assertEqual([item["verified"] for item in spread], [True, False, False])
+        self.assertNotIn("xcheck", spread[2])
+        reprocessed = normalize_trace({"term": "cost", "spread": spread}, {})
+        self.assertEqual([item["verified"] for item in reprocessed["spread"]], [True, False, False])
+
+    def test_needs_exactly_one_target(self) -> None:
+        self.assertEqual(main(["xcheck"]), 1)
+        self.assertEqual(main(["xcheck", "2401.00001", "--candidates"]), 1)

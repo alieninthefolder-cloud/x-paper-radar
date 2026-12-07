@@ -35,7 +35,11 @@ python3 -m x_paper_radar verify 2610.17184
 python3 -m x_paper_radar check 2610.17184
 python3 -m x_paper_radar trace 2609.16247 --term "pain" --lang ko
 python3 -m x_paper_radar render 2610.17184 --out out
+python3 -m x_paper_radar xcheck --candidates        # runs/<today>/candidates.json
+python3 -m x_paper_radar xcheck 2609.16247          # papers/ID/trace.json
 ```
+
+`xcheck` reads each x.com status row without login and compares handle, date, like count and the quoted text with the live post. It tries `api.fxtwitter.com`, then X's embed CDN (`cdn.syndication.twimg.com`, whose `token` parameter takes any placeholder value; long posts come back cut, so a quote past the cut is `unavailable`). A claimed like count passes when the live count is at least the claim minus 5% (and minus at least 2): likes mostly grow, and `1.2K` style rounding can overstate by up to 4.3%. A date passes within one day of the post's UTC day. A trace row gets `verified: true` only when every field passes. Each row keeps the result under `xcheck` with status `pass`, `fail` or `unavailable`. The command exits 1 when any row fails.
 
 `trace ID --term T --reprocess` rewrites `papers/ID/trace.json` from the saved file and `paper.json`. It does not call grok.
 
@@ -95,8 +99,8 @@ The pages below are the rendered output. The Korean explainer text stays in thos
 
 ## Limitations
 
-- Like counts and dates come from Grok tool output. A sample was spot-checked on X, and the checked values matched.
-- Trace spread rows are `verified: false`. The abstract row and the paper-side definitions are the rows the code checks.
+- Like counts and dates come from Grok tool output. Run `xcheck` to compare them with the live post. It depends on two unofficial no-login readers that can stop working; then rows are `unavailable`, not passed.
+- Trace spread rows stay `verified: false` unless `xcheck` matched an x.com post. News and web rows are not checked.
 - The semantic check is a model judgment.
 - Paper full text comes from arXiv HTML only. When that HTML is missing, fetch keeps the abstract and sets `fulltext_available` to false.
 - This is not legal or medical advice.

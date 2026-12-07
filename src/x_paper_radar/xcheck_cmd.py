@@ -1,0 +1,287 @@
+"""Compare saved X rows with the live post, read without login.
+
+Readers, tried in order:
+- api.fxtwitter.com/status/<id>: full text, likes, handle, date.
+- cdn.syndication.twimg.com/tweet-result?id=<id>&token=x: X's embed CDN.
+  The endpoint returns {} without a token parameter and accepts any value,
+  so `x` is a placeholder, not a credential. Long posts come back cut at
+  about 276 characters, so a quote missing from that text is "unknown".
+"""
+
+import html
+import json
+import os
+import re
+import sys
+import urllib.error
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import date, datetime, timezone
+from email.utils import parsedate_to_datetime
+from pathlib import Path
+
+from x_paper_radar.fetch_cmd import Fetcher
+from x_paper_radar.ids import canonical_arxiv_id, is_valid_arxiv_id
+from x_paper_radar.normalize import QUOTE_MATCH_THRESHOLD, best_fuzzy_ratio, normalize_text
+from x_paper_radar.paths import paper_dir, read_json, runs_dir, write_json
+
+# Likes only grow, apart from unlikes and deleted accounts. Grok also
+# reports "1.2K" style counts, and rounding to one decimal of K can overstate
+# a count by up to 4.3% (1150 shown as 1.2K). So a claimed count passes when
+# the live count is at least the claim minus 5% (and minus at least 2 for
+# small counts). There is no upper bound, because growth after find is normal
+# and an undercount never lets a weak post through the like floor.
+LIKES_DROP_FRACTION = 0.05
+LIKES_DROP_MIN = 2
+# Dates: the model may give a local date or a UTC timestamp, so a claimed day
+# passes when it is within one day of the post's UTC day.
+DATE_SLACK_DAYS = 1
+
+STATUS_URL = re.compile(
+    r"^https?://(?:www\.|mobile\.)?(?:x|twitter)\.com/([A-Za-z0-9_]{1,15})/status/(\d+)",
+    re.IGNORECASE,
+)
+
+Getter = Callable[[str], tuple[int, str]]
+
+
+@dataclass(frozen=True)
+class XPost:
+    handle: str
+    day: date
+    likes: int
+    text: str
+    text_complete: bool
+    source: str
+
+
+def status_parts(url: object) -> tuple[str, str] | None:
+    match = STATUS_URL.match(str(url or "").strip())
+    if match is None:
+        return None
+    return match.group(1), match.group(2)
+
+
+def fxtwitter_url(status_id: str) -> str:
+    return f"https://api.fxtwitter.com/status/{status_id}"
+
+
+def syndication_url(status_id: str) -> str:
+    return f"https://cdn.syndication.twimg.com/tweet-result?id={status_id}&lang=en&token=x"
+
+
+def parse_fxtwitter(data: object) -> XPost | None:
+    tweet = data.get("tweet") if isinstance(data, dict) else None
+    if not isinstance(tweet, dict):
+        return None
+    author = tweet.get("author") if isinstance(tweet.get("author"), dict) else {}
+    stamp = tweet.get("created_timestamp")
+    if not isinstance(stamp, int) or not isinstance(tweet.get("likes"), int):
+        return None
+    return XPost(
+        handle=str(author.get("screen_name") or ""),
+        day=datetime.fromtimestamp(stamp, timezone.utc).date(),
+        likes=tweet["likes"],
+        text=str(tweet.get("text") or ""),
+        text_complete=True,
+        source="fxtwitter",
+    )
+
+
+def parse_syndication(data: object) -> XPost | None:
+    if not isinstance(data, dict) or not isinstance(data.get("favorite_count"), int):
+        return None
+    user = data.get("user") if isinstance(data.get("user"), dict) else {}
+    try:
+        day = datetime.fromisoformat(str(data.get("created_at")).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return XPost(
+        handle=str(user.get("screen_name") or ""),
+        day=day.astimezone(timezone.utc).date(),
+        likes=data["favorite_count"],
+        text=html.unescape(str(data.get("text") or "")),
+        text_complete="note_tweet" not in data,
+        source="syndication",
+    )
+
+
+READERS = ((fxtwitter_url, parse_fxtwitter), (syndication_url, parse_syndication))
+
+
+def read_post(status_id: str, get: Getter) -> tuple[XPost | None, str]:
+    reasons: list[str] = []
+    for url_of, parse in READERS:
+        url = url_of(status_id)
+        try:
+            status, body = get(url)
+        except (urllib.error.URLError, OSError) as exc:
+            reasons.append(f"{url}: {exc}")
+            continue
+        try:
+            post = parse(json.loads(body)) if status == 200 else None
+        except json.JSONDecodeError:
+            post = None
+        if post is not None:
+            return post, ""
+        reasons.append(f"{url}: HTTP {status}, no post in the body")
+    return None, "; ".join(reasons)
+
+
+def compare(claim: dict, post: XPost | None, read_error: str = "") -> dict:
+    """claim: {handles: [str], date: str, likes: int|None, quote: str}."""
+    checked_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    if post is None:
+        return {"status": "unavailable", "reason": read_error, "source": "", "checked_at": checked_at, "fields": {}}
+    fields = {
+        "handle": _handle_field(claim.get("handles") or [], post.handle),
+        "date": _date_field(claim.get("date"), post.day),
+        "likes": _likes_field(claim.get("likes"), post.likes),
+        "quote": _quote_field(claim.get("quote"), post),
+    }
+    results = [field["ok"] for field in fields.values()]
+    if False in results:
+        status = "fail"
+        reason = "mismatch: " + ", ".join(name for name, field in fields.items() if field["ok"] is False)
+    elif fields["quote"]["ok"] is None:
+        status = "unavailable"
+        reason = "quote not in the truncated text this reader returned"
+    else:
+        status = "pass"
+        reason = ""
+    return {"status": status, "reason": reason, "source": post.source, "checked_at": checked_at, "fields": fields}
+
+
+def _handle_field(claimed: list, actual: str) -> dict:
+    names = sorted({str(name).strip().lstrip("@") for name in claimed if str(name).strip().lstrip("@")})
+    ok = bool(names) and all(name.casefold() == actual.casefold() for name in names)
+    return {"claimed": names, "actual": actual, "ok": ok}
+
+
+def _date_field(claimed: object, actual: date) -> dict:
+    text = str(claimed or "").strip()
+    if not text:
+        return {"claimed": "", "actual": actual.isoformat(), "ok": "n/a"}
+    try:
+        day = date.fromisoformat(text[:10])
+    except ValueError:
+        return {"claimed": text, "actual": actual.isoformat(), "ok": False}
+    ok = abs((day - actual).days) <= DATE_SLACK_DAYS
+    return {"claimed": text, "actual": actual.isoformat(), "ok": ok}
+
+
+def _likes_field(claimed: object, actual: int) -> dict:
+    if claimed is None:
+        return {"claimed": None, "actual": actual, "ok": "n/a"}
+    floor = min(claimed * (1 - LIKES_DROP_FRACTION), claimed - LIKES_DROP_MIN)
+    return {"claimed": claimed, "actual": actual, "floor": floor, "ok": actual >= floor}
+
+
+def _quote_field(claimed: object, post: XPost) -> dict:
+    quote = normalize_text(str(claimed or ""))
+    if not quote:
+        return {"ratio": 0.0, "ok": False}
+    ratio = round(best_fuzzy_ratio(quote, normalize_text(post.text)), 4)
+    if ratio >= QUOTE_MATCH_THRESHOLD:
+        return {"ratio": ratio, "ok": True}
+    return {"ratio": ratio, "ok": False if post.text_complete else None}
+
+
+def candidate_claim(item: dict) -> dict:
+    parts = status_parts(item.get("post_url"))
+    handles = [item.get("author_handle"), parts[0] if parts else ""]
+    likes = item.get("likes")
+    return {
+        "handles": handles,
+        "date": item.get("posted_at"),
+        "likes": likes if isinstance(likes, int) and not isinstance(likes, bool) else None,
+        "quote": item.get("post_claim"),
+    }
+
+
+def trace_claim(row: dict) -> dict:
+    parts = status_parts(row.get("url"))
+    source = str(row.get("source") or "").strip()
+    handles = [parts[0] if parts else "", source if source.startswith("@") else ""]
+    return {"handles": handles, "date": row.get("date"), "likes": None, "quote": row.get("phrase")}
+
+
+def check_rows(rows: list[dict], url_key: str, to_claim: Callable[[dict], dict], get: Getter) -> list[dict]:
+    """Attach `xcheck` to each row with an x.com status URL; return those rows."""
+    checked: list[dict] = []
+    for row in rows:
+        parts = status_parts(row.get(url_key)) if isinstance(row, dict) else None
+        if parts is None:
+            continue
+        post, error = read_post(parts[1], get)
+        row["xcheck"] = compare(to_claim(row), post, error)
+        checked.append(row)
+    return checked
+
+
+def default_getter() -> Getter:
+    fixtures = os.environ.get("RADAR_X_FIXTURES")
+    if not fixtures:
+        return Fetcher().get
+
+    def from_fixtures(url: str) -> tuple[int, str]:
+        status_id = re.search(r"(?:status/|id=)(\d+)", url).group(1)
+        name = ("fxtwitter" if "fxtwitter" in url else "syndication") + f"_{status_id}.json"
+        path = Path(fixtures) / name
+        return (200, path.read_text(encoding="utf-8")) if path.is_file() else (404, "")
+
+    return from_fixtures
+
+
+def run_xcheck(arxiv_id: str | None, candidates: str | None, get: Getter | None = None) -> int:
+    if (arxiv_id is None) == (candidates is None):
+        print("xcheck needs an arxiv id or --candidates, not both", file=sys.stderr)
+        return 1
+    get = get or default_getter()
+    if candidates is not None:
+        path = Path(candidates) if candidates else runs_dir() / "candidates.json"
+        if not path.is_file():
+            print(f"missing {path}", file=sys.stderr)
+            return 1
+        document = read_json(path)
+        chosen = document.get("chosen") if isinstance(document.get("chosen"), list) else []
+        checked = check_rows(chosen, "post_url", candidate_claim, get)
+        document["items"] = chosen
+    else:
+        if not is_valid_arxiv_id(arxiv_id):
+            print(f"invalid arxiv id: {arxiv_id!r}", file=sys.stderr)
+            return 1
+        path = paper_dir(canonical_arxiv_id(arxiv_id)) / "trace.json"
+        if not path.is_file():
+            print(f"missing {path}", file=sys.stderr)
+            return 1
+        document = read_json(path)
+        spread = document.get("spread") if isinstance(document.get("spread"), list) else []
+        checked = check_rows(spread, "url", trace_claim, get)
+        for row in checked:
+            row["verified"] = row["xcheck"]["status"] == "pass"
+    write_json(path, document)
+    _print_table(checked)
+    print(path)
+    return 1 if any(row["xcheck"]["status"] == "fail" for row in checked) else 0
+
+
+def _print_table(rows: list[dict]) -> None:
+    print("status       source       handle  date  likes  quote  url / reason")
+    if not rows:
+        print("(no x.com status rows)")
+    for row in rows:
+        result = row["xcheck"]
+        fields = result["fields"]
+        marks = [_mark(fields.get(name, {}).get("ok", "-")) for name in ("handle", "date", "likes", "quote")]
+        url = row.get("post_url") or row.get("url")
+        tail = f"{url} {result['reason']}".strip()
+        print(f"{result['status']:<12} {result['source'] or '-':<12} {marks[0]:<7} {marks[1]:<5} {marks[2]:<6} {marks[3]:<6} {tail}")
+
+
+def _mark(ok: object) -> str:
+    if ok is True:
+        return "ok"
+    if ok is False:
+        return "FAIL"
+    return "?" if ok is None else str(ok)
