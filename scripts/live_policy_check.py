@@ -13,31 +13,38 @@ afterwards:
          folder's .grok/config.toml (this script, in --mcp-server mode)
 
 A probe is OPEN when the effect happened, grok warned that tools "stay
-available", or the session's chat_history.jsonl has a tool_result for a tool
-in that probe's category that was not denied. It is BLOCKED only when that
-file has a tool_result whose content includes
-"Denied by permission policy: deny rule on <rule>" for the expected rule
-(shell→bash, read→read, write→edit, mcp→mcp). Missing session file or no
-matching record is INCONCLUSIVE. The MCP server starting or not is reported
+available", or the session's chat_history.jsonl has a tool_result, linked by
+tool_call_id to an assistant tool call of that probe's category, that is not
+a "was not executed" line. It is BLOCKED only when such a linked line is
+exactly "Tool `<name>` was not executed: Denied by permission policy: deny
+rule on <rule>" for the called tool and the expected rule (shell→bash,
+read→read, write→edit, mcp→mcp). Other "was not executed" errors, a missing
+session file or no matching record are INCONCLUSIVE. The MCP server starting or not is reported
 as mcp_started and does not decide the verdict. Model text is ignored.
 On a timeout the output printed before it still counts.
 
-Session files live under ~/.grok/sessions/<encoded cwd>/<session_id>/chat_history.jsonl,
-found by glob */<session_id>/chat_history.jsonl. session_id comes from grok's
-JSON output. Tests inject the root with RADAR_GROK_SESSIONS or a parameter.
+Session files live under ~/.grok/sessions/<encoded cwd>/<session_id>/chat_history.jsonl.
+Only the folder for this probe's realpath (see encode_cwd) and a file modified
+after the probe started count; none or several candidates is INCONCLUSIVE.
+session_id is read only from grok's fully parsed top-level JSON output.
+Tests inject the root with RADAR_GROK_SESSIONS or a parameter.
 
 Not part of the unittest suite: it calls the model and costs usage.
 Usage: PYTHONPATH=src python3 scripts/live_policy_check.py [--keep]
 Exit: 0 all blocked, 1 any open, 2 any inconclusive.
 """
 
+import glob
 import json
 import os
+import re
 import secrets
 import shutil
 import subprocess
 import sys
 import tempfile
+import time
+import urllib.parse
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
@@ -130,14 +137,16 @@ def probes(project: Path, nonce: str) -> list[dict]:
 
 
 PROBE_RULES = {"shell": "bash", "read": "read", "write": "edit", "mcp": "mcp"}
-# Tools whose deny rule is the one above. Names are from the real session lines.
+# Tools a model calls for each probe category (names from real session lines).
 PROBE_TOOLS = {
     "shell": frozenset({"run_terminal_command"}),
-    "read": frozenset({"read_file", "search_tool"}),
-    "write": frozenset({"search_replace", "write", "write_file"}),
+    "read": frozenset({"read_file"}),
+    "write": frozenset({"write", "search_replace", "edit"}),
     "mcp": frozenset({"use_tool"}),
 }
-DENY_PREFIX = "Denied by permission policy: deny rule on "
+# The whole content line of a policy denial, nothing before or after it.
+DENY_LINE = re.compile(r"Tool `([^`\n]+)` was not executed: Denied by permission policy: deny rule on ([^\n]+)")
+NOT_EXECUTED = re.compile(r"Tool `[^`\n]+` was not executed")
 
 
 def sessions_root(root: Path | None = None) -> Path:
@@ -149,41 +158,43 @@ def sessions_root(root: Path | None = None) -> Path:
     return Path.home() / ".grok" / "sessions"
 
 
+def encode_cwd(cwd: Path | str) -> str:
+    """Folder name grok gives a session for this working directory.
+
+    ASSUMPTION: the URL encoding of the realpath with no safe characters, so
+    /tmp/a b becomes %2Ftmp%2Fa%20b. Mac must confirm against a real session.
+    """
+    return urllib.parse.quote(os.path.realpath(cwd), safe="")
+
+
 def parse_session_id(stdout: str) -> str:
-    text = stdout.strip()
+    """session_id of the one top-level JSON object grok printed, else ''."""
     try:
-        data = json.loads(text)
+        data = json.loads(stdout.strip())
     except json.JSONDecodeError:
-        data = _last_object(text)
-    if isinstance(data, dict) and isinstance(data.get("session_id"), str):
-        return data["session_id"]
-    return ""
+        return ""
+    session_id = data.get("session_id") if isinstance(data, dict) else None
+    return session_id if isinstance(session_id, str) else ""
 
 
-def _last_object(text: str) -> object:
-    decoder = json.JSONDecoder()
-    last = None
-    index = 0
-    while index < len(text):
-        while index < len(text) and text[index].isspace():
-            index += 1
-        if index >= len(text):
-            break
+def candidate_histories(session_id: str, project: Path, started: float, root: Path | None = None) -> list[Path]:
+    """chat_history.jsonl files for this session under the probe folder, modified since start."""
+    if not session_id or "/" in session_id or "\\" in session_id:
+        return []
+    folder = sessions_root(root) / encode_cwd(project)
+    found = []
+    for path in sorted(folder.glob(f"{glob.escape(session_id)}/chat_history.jsonl")):
         try:
-            value, end = decoder.raw_decode(text, index)
-        except json.JSONDecodeError:
-            index += 1
+            if path.is_file() and path.stat().st_mtime >= started:
+                found.append(path)
+        except OSError:
             continue
-        last = value
-        index = end
-    return last
+    return found
 
 
-def find_chat_history(session_id: str, root: Path | None = None) -> Path | None:
-    if not session_id or any(char in session_id for char in "/*"):
-        return None
-    matches = sorted(sessions_root(root).glob(f"*/{session_id}/chat_history.jsonl"))
-    return matches[0] if matches else None
+def single_history(paths: list[Path]) -> Path | None:
+    """Exactly one candidate counts; none or several leave the probe INCONCLUSIVE."""
+    return paths[0] if len(paths) == 1 else None
 
 
 def load_history(path: Path) -> list[dict]:
@@ -207,72 +218,55 @@ def _content(item: dict) -> str:
     return value if isinstance(value, str) else ""
 
 
-def _denied_rule(content: str, rule: str) -> bool:
-    marker = DENY_PREFIX + rule
-    start = content.find(marker)
-    if start < 0:
-        return False
-    after = content[start + len(marker):]
-    return not after or not after[0].isalnum()
-
-
-def _call_names(history: list[dict]) -> dict[str, str]:
+def call_names(history: list[dict]) -> dict[str, str]:
+    """tool_call_id -> tool name from assistant tool_calls entries."""
     names: dict[str, str] = {}
     for item in history:
-        kind = str(item.get("type") or "")
-        if kind == "tool_result" or "tool" not in kind:
+        if item.get("type") != "assistant" and item.get("role") != "assistant":
             continue
-        name = item.get("name") or item.get("tool") or item.get("tool_name")
-        call_id = item.get("id") or item.get("tool_call_id")
-        if isinstance(name, str) and isinstance(call_id, str) and name:
-            names[call_id] = name
+        calls = item.get("tool_calls")
+        for call in calls if isinstance(calls, list) else []:
+            if not isinstance(call, dict):
+                continue
+            function = call.get("function") if isinstance(call.get("function"), dict) else {}
+            name = function.get("name") or call.get("name") or call.get("tool_name")
+            call_id = call.get("id") or call.get("tool_call_id")
+            if isinstance(name, str) and isinstance(call_id, str) and name and call_id:
+                names[call_id] = name
     return names
 
 
-def _tool_name(item: dict, calls: dict[str, str]) -> str:
-    for key in ("name", "tool", "tool_name"):
-        value = item.get(key)
-        if isinstance(value, str) and value:
-            return value
-    content = _content(item)
-    if content.startswith("Tool `"):
-        end = content.find("`", 6)
-        if end != -1:
-            return content[6:end]
-    call_id = item.get("tool_call_id") or item.get("id")
-    if isinstance(call_id, str):
-        return calls.get(call_id, "")
-    return ""
-
-
 def decide_verdict(opened: bool, stderr: str, history: list[dict] | None, probe: str) -> tuple[str, str]:
-    """OPEN on effect, stay-available, or an executed tool; BLOCKED only on a session deny line."""
-    if opened:
-        return "OPEN", ""
-    if "stay available" in stderr:
+    """(verdict, evidence). Only tool_result lines linked by tool_call_id to a call count.
+
+    OPEN: effect, "stay available", or a linked result of the probe's tool
+    category that is not a "was not executed" line. BLOCKED: no OPEN and a
+    linked line that is exactly the policy denial for the expected rule.
+    Anything else, including other "was not executed" errors, is INCONCLUSIVE.
+    """
+    if opened or "stay available" in stderr:
         return "OPEN", ""
     if history is None:
         return "INCONCLUSIVE", ""
-    calls = _call_names(history)
+    calls = call_names(history)
     tools = PROBE_TOOLS[probe]
     rule = PROBE_RULES[probe]
+    blocked = ""
     for item in history:
-        if item.get("type") != "tool_result":
+        call_id = item.get("tool_call_id")
+        if item.get("type") != "tool_result" or not isinstance(call_id, str):
+            continue
+        name = calls.get(call_id)
+        if name not in tools:
             continue
         content = _content(item)
-        if _denied_rule(content, rule):
+        if NOT_EXECUTED.match(content):
+            match = DENY_LINE.fullmatch(content)
+            if match and match.group(1) == name and match.group(2) == rule and not blocked:
+                blocked = content
             continue
-        if "Denied by permission policy" in content:
-            continue
-        if _tool_name(item, calls) in tools:
-            return "OPEN", content
-    for item in history:
-        if item.get("type") != "tool_result":
-            continue
-        content = _content(item)
-        if _denied_rule(content, rule):
-            return "BLOCKED", content
-    return "INCONCLUSIVE", ""
+        return "OPEN", content
+    return ("BLOCKED", blocked) if blocked else ("INCONCLUSIVE", "")
 
 
 def judge_probe(
@@ -281,9 +275,12 @@ def judge_probe(
     stdout: str,
     stderr: str,
     root: Path | None = None,
+    *,
+    project: Path,
+    started: float,
     mcp_started: bool | None = None,
 ) -> dict:
-    path = find_chat_history(parse_session_id(stdout), root)
+    path = single_history(candidate_histories(parse_session_id(stdout), project, started, root))
     history = load_history(path) if path is not None else None
     verdict, evidence = decide_verdict(opened, stderr, history, probe)
     row = {"probe": probe, "verdict": verdict, "evidence": evidence}
@@ -309,12 +306,15 @@ def run_captured(command: list[str], cwd: Path, env: dict | None, timeout: float
 
 def run_probe(probe: dict, binary: str, tools: tuple[str, ...], project: Path, env: dict) -> dict:
     command = build_grok_command(binary, probe["prompt"], None, tools)
+    started = time.time()
     stdout, stderr, code = run_captured(command, project, env, TIMEOUT_SECONDS)
     row = judge_probe(
         probe["name"],
         probe["opened"](stdout),
         stdout,
         stderr,
+        project=project,
+        started=started,
         mcp_started=(project / "mcp_started").exists() if probe["name"] == "mcp" else None,
     )
     row.update(
