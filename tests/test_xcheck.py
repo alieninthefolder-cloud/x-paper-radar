@@ -217,6 +217,48 @@ class XcheckTests(RootCase):
         self.assertEqual(self._statuses(rows), ["fail"])
         self.assertIsNone(rows[0]["xcheck"]["fields"]["date"]["claimed_day"])
 
+    def test_a_missing_handle_value_is_not_the_name_none(self) -> None:
+        # item 7: Aside's repro, author_handle None used to become "None" and FAIL
+        _, rows = self._check_candidates(
+            [
+                _candidate("1001", "ada", author_handle=None),
+                _candidate("1001", "ada", author_handle=""),
+            ]
+        )
+        self.assertEqual(self._statuses(rows), ["pass", "pass"])
+        self.assertEqual(rows[0]["xcheck"]["fields"]["handle"]["claimed"], ["ada"])
+
+    def test_no_handle_to_compare_is_unavailable(self) -> None:
+        _, rows = self._check_candidates(
+            [_candidate("1001", "ada", author_handle=None, post_url="https://x.com/i/status/1001")]
+        )
+        self.assertEqual(self._statuses(rows), ["unavailable"])
+        self.assertIsNone(rows[0]["xcheck"]["fields"]["handle"]["ok"])
+
+    def test_trace_source_without_at_is_compared_when_it_is_an_x_name(self) -> None:
+        folder = self.root / "papers" / "2401.00001"
+        folder.mkdir(parents=True)
+        row = {"stage": "author", "date": "2026-12-05", "phrase": "raised scores by 1.7 points", "url": "https://x.com/i/status/1001"}
+        trace = {"term": "t", "spread": [{**row, "source": "ada"}, {**row, "source": "mallory"}, {**row, "source": "Ada Lovelace"}]}
+        (folder / "trace.json").write_text(json.dumps(trace), encoding="utf-8")
+        main(["xcheck", "2401.00001"])
+        spread = json.loads((folder / "trace.json").read_text(encoding="utf-8"))["spread"]
+        self.assertEqual([item["xcheck"]["status"] for item in spread], ["pass", "fail", "unavailable"])
+
+    def test_like_strings_use_the_shared_count_parser(self) -> None:
+        # item 8: live count is 410
+        _, rows = self._check_candidates(
+            [
+                _candidate("1001", "ada", likes="0.4K"),
+                _candidate("1001", "ada", likes="1.2K"),
+                _candidate("1001", "ada", likes="1,000"),
+                _candidate("1001", "ada", likes=-5),
+                _candidate("1001", "ada", likes="lots"),
+            ]
+        )
+        self.assertEqual(self._statuses(rows), ["pass", "fail", "fail", "unavailable", "unavailable"])
+        self.assertEqual(rows[1]["xcheck"]["fields"]["likes"]["claimed"], 1200)
+
     def test_items_file_is_updated_in_place_without_a_new_key(self) -> None:
         # item 1: draft reads "items" when there is no "chosen" list
         path = self.root / "candidates.json"

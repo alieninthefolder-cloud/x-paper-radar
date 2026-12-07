@@ -21,7 +21,7 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 
 from x_paper_radar.fetch_cmd import Fetcher
-from x_paper_radar.ids import canonical_arxiv_id, is_valid_arxiv_id
+from x_paper_radar.ids import canonical_arxiv_id, is_valid_arxiv_id, parse_count
 from x_paper_radar.normalize import QUOTE_MATCH_THRESHOLD, best_fuzzy_ratio, normalize_text
 from x_paper_radar.paths import paper_dir, read_json, runs_dir, stored_candidates, write_json
 
@@ -51,6 +51,8 @@ STATUS_URL = re.compile(
     r"^https?://(?:www\.|mobile\.)?(?:x|twitter)\.com/([A-Za-z0-9_]{1,15})/status/(\d+)",
     re.IGNORECASE,
 )
+
+X_HANDLE = re.compile(r"^@?[A-Za-z0-9_]{1,15}$")
 
 Getter = Callable[[str], tuple[int, str]]
 
@@ -158,6 +160,9 @@ def compare(claim: dict, post: XPost | None, read_error: str = "") -> dict:
     elif fields["quote"]["ok"] is None:
         status = "unavailable"
         reason = "quote not in the truncated text this reader returned"
+    elif None in results:
+        status = "unavailable"
+        reason = "nothing to compare: " + ", ".join(name for name, field in fields.items() if field["ok"] is None)
     elif fields["quote"]["ok"] == "near":
         # Close but not exact: a reordered or edited quote. Not verified.
         status = "near"
@@ -169,8 +174,12 @@ def compare(claim: dict, post: XPost | None, read_error: str = "") -> dict:
 
 
 def _handle_field(claimed: list, actual: str) -> dict:
-    names = sorted({str(name).strip().lstrip("@") for name in claimed if str(name).strip().lstrip("@")})
-    ok = bool(names) and all(name.casefold() == actual.casefold() for name in names)
+    # Only real names count: None, "" and non-strings are left out, so a
+    # missing value never turns into the name "None".
+    names = sorted({name.strip().lstrip("@") for name in claimed if isinstance(name, str) and name.strip().lstrip("@")})
+    if not names:
+        return {"claimed": [], "actual": actual, "ok": None}
+    ok = all(name.casefold() == actual.casefold() for name in names)
     return {"claimed": names, "actual": actual, "ok": ok}
 
 
@@ -216,10 +225,13 @@ def _day_and_zone(moment: datetime) -> tuple[date, bool]:
 
 
 def _likes_field(claimed: object, actual: int) -> dict:
-    if claimed is None:
+    if claimed is None or claimed == "":
         return {"claimed": None, "actual": actual, "ok": "n/a"}
-    floor = min(claimed * (1 - LIKES_DROP_FRACTION), claimed - LIKES_DROP_MIN)
-    return {"claimed": claimed, "actual": actual, "floor": floor, "ok": actual >= floor}
+    count = parse_count(claimed)
+    if count is None:
+        return {"claimed": claimed, "actual": actual, "ok": None}
+    floor = min(count * (1 - LIKES_DROP_FRACTION), count - LIKES_DROP_MIN)
+    return {"claimed": count, "actual": actual, "floor": floor, "ok": actual >= floor}
 
 
 def comparable_text(value: str) -> str:
@@ -248,11 +260,10 @@ def _quote_field(claimed: object, post: XPost) -> dict:
 def candidate_claim(item: dict) -> dict:
     parts = status_parts(item.get("post_url"))
     handles = [item.get("author_handle"), parts[0] if parts else ""]
-    likes = item.get("likes")
     return {
         "handles": handles,
         "date": item.get("posted_at"),
-        "likes": likes if isinstance(likes, int) and not isinstance(likes, bool) else None,
+        "likes": item.get("likes"),
         "quote": item.get("post_claim"),
     }
 
@@ -260,7 +271,8 @@ def candidate_claim(item: dict) -> dict:
 def trace_claim(row: dict) -> dict:
     parts = status_parts(row.get("url"))
     source = str(row.get("source") or "").strip()
-    handles = [parts[0] if parts else "", source if source.startswith("@") else ""]
+    # A source without "@" still counts when it reads as an X account name.
+    handles = [parts[0] if parts else "", source if X_HANDLE.match(source) else ""]
     return {"handles": handles, "date": row.get("date"), "likes": None, "quote": row.get("phrase")}
 
 

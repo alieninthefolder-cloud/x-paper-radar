@@ -1,6 +1,6 @@
 import unittest
 
-from x_paper_radar.ids import base_arxiv_id, is_valid_arxiv_id
+from x_paper_radar.ids import as_int, base_arxiv_id, is_valid_arxiv_id, parse_count
 
 
 class ArxivIdTests(unittest.TestCase):
@@ -25,3 +25,19 @@ class ArxivIdTests(unittest.TestCase):
     def test_base_id_strips_version(self) -> None:
         self.assertEqual(base_arxiv_id("2401.12345v12"), "2401.12345")
         self.assertEqual(base_arxiv_id("2401.12345"), "2401.12345")
+
+
+class CountTests(unittest.TestCase):
+    def test_parses_display_counts(self) -> None:
+        cases = {"1.2K": 1200, "1.2k": 1200, "3M": 3000000, "12,345": 12345, " 410 ": 410, 7: 7, 7.9: 7, "0": 0}
+        for value, expected in cases.items():
+            self.assertEqual(parse_count(value), expected, value)
+
+    def test_negative_or_unreadable_is_none(self) -> None:
+        for value in (-1, "-5", "lots", "", None, True, "1.2.3K", float("nan"), float("inf"), [1]):
+            self.assertIsNone(parse_count(value), value)
+
+    def test_as_int_reads_display_counts_and_floors_unknown_to_zero(self) -> None:
+        self.assertEqual(as_int("1.2K"), 1200)
+        self.assertEqual(as_int("lots"), 0)
+        self.assertEqual(as_int(-3), 0)

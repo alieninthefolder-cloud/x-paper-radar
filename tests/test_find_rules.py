@@ -189,6 +189,16 @@ class PartitionTests(unittest.TestCase):
         )
         self.assertEqual(rejected[0]["paper_url"], "https://doi.org/10.1000/xyz")
 
+    def test_display_like_counts_are_read_with_the_shared_parser(self) -> None:
+        # item 8: "1.2K" used to become 0 and drop the post as below_threshold
+        chosen, rejected = partition_candidates(
+            [_post("ada", "https://arxiv.org/abs/2401.00001", likes="1.2K")],
+            _radar(),
+            limit=10,
+        )
+        self.assertEqual(rejected, [])
+        self.assertEqual(chosen[0]["likes"], 1200)
+
     def test_threshold_uses_likes_only_and_the_allowlist_floor(self) -> None:
         config = _radar()
         chosen, rejected = partition_candidates(
