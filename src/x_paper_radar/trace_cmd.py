@@ -11,6 +11,7 @@ from x_paper_radar.prompts import (
     trace_spread_prompt,
 )
 from x_paper_radar.verify_cmd import _check_one, _resolved_section
+from x_paper_radar.xcheck_cmd import trace_row_verified
 
 MAX_DEFINITIONS = 3
 MAX_SPREAD = 8
@@ -127,8 +128,7 @@ def normalize_trace(trace: dict, paper: dict) -> dict:
         if stage.casefold() == "paper_abstract":
             continue
         row = dict(item)
-        xcheck = row.get("xcheck")
-        row["verified"] = isinstance(xcheck, dict) and xcheck.get("status") == "pass"
+        row["verified"] = trace_row_verified(row)
         if stage.casefold() == "author":
             url = spread_url(row.get("url"))
             row["stage"] = "author"

@@ -9,6 +9,7 @@ Readers, tried in order:
 """
 
 import email.utils
+import hashlib
 import html
 import json
 import os
@@ -284,6 +285,26 @@ def trace_claim(row: dict) -> dict:
     return {"handles": handles, "date": row.get("date"), "likes": None, "quote": row.get("phrase")}
 
 
+def claim_fingerprint(url: object, claim: dict) -> str:
+    """sha256 of what xcheck compared: url, handles, date and quote."""
+    handles = sorted({name.strip().lstrip("@").casefold() for name in claim.get("handles") or [] if isinstance(name, str) and name.strip().lstrip("@")})
+    payload = {
+        "url": str(url or "").strip(),
+        "handles": handles,
+        "date": str(claim.get("date") or "").strip(),
+        "quote": str(claim.get("quote") or ""),
+    }
+    return hashlib.sha256(json.dumps(payload, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()
+
+
+def trace_row_verified(row: dict) -> bool:
+    """A trace row is verified only while it still matches the claim xcheck passed."""
+    result = row.get("xcheck")
+    if not isinstance(result, dict) or result.get("status") != "pass":
+        return False
+    return result.get("fingerprint") == claim_fingerprint(row.get("url"), trace_claim(row))
+
+
 def check_rows(rows: list[dict], url_key: str, to_claim: Callable[[dict], dict], get: Getter) -> list[dict]:
     """Attach `xcheck` to each row with an x.com status URL; return those rows."""
     checked: list[dict] = []
@@ -292,7 +313,9 @@ def check_rows(rows: list[dict], url_key: str, to_claim: Callable[[dict], dict],
         if parts is None:
             continue
         post, error = read_post(parts[1], get)
-        row["xcheck"] = compare(to_claim(row), post, error)
+        claim = to_claim(row)
+        row["xcheck"] = compare(claim, post, error)
+        row["xcheck"]["fingerprint"] = claim_fingerprint(row.get(url_key), claim)
         checked.append(row)
     return checked
 
@@ -336,7 +359,7 @@ def run_xcheck(arxiv_id: str | None, candidates: str | None, get: Getter | None 
         spread = document.get("spread") if isinstance(document.get("spread"), list) else []
         checked = check_rows(spread, "url", trace_claim, get)
         for row in checked:
-            row["verified"] = row["xcheck"]["status"] == "pass"
+            row["verified"] = trace_row_verified(row)
     write_json(path, document)
     _print_table(checked)
     print(path)

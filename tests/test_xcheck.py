@@ -261,6 +261,34 @@ class XcheckTests(RootCase):
         self.assertEqual(self._statuses(rows), ["pass", "fail", "fail", "unavailable", "unavailable"])
         self.assertEqual(rows[1]["xcheck"]["fields"]["likes"]["claimed"], 1200)
 
+    def test_a_reprocessed_row_that_changed_loses_its_pass(self) -> None:
+        # item 10: the pass is tied to the url, handles, date and quote it checked
+        folder = self.root / "papers" / "2401.00001"
+        folder.mkdir(parents=True)
+        row = {"stage": "author", "source": "@ada", "date": "2026-12-05", "phrase": "raised scores by 1.7 points", "url": "https://x.com/ada/status/1001"}
+        (folder / "trace.json").write_text(json.dumps({"term": "t", "spread": [row]}), encoding="utf-8")
+        main(["xcheck", "2401.00001"])
+        checked = json.loads((folder / "trace.json").read_text(encoding="utf-8"))["spread"][0]
+        self.assertTrue(checked["verified"])
+        self.assertEqual(len(checked["xcheck"]["fingerprint"]), 64)
+        changes = {
+            "phrase": "raised scores by 9.9 points",
+            "url": "https://x.com/ada/status/1004",
+            "date": "2026-12-04",
+            "source": "@mallory",
+        }
+        unchanged = normalize_trace({"term": "t", "spread": [dict(checked)]}, {})["spread"]
+        self.assertEqual([item["verified"] for item in unchanged if item.get("stage") == "author"], [True])
+        for key, value in changes.items():
+            with self.subTest(key=key):
+                edited = {**checked, key: value}
+                spread = normalize_trace({"term": "t", "spread": [edited]}, {})["spread"]
+                self.assertEqual([item["verified"] for item in spread if item.get("stage") == "author"], [False])
+        legacy = {**checked, "xcheck": {**checked["xcheck"]}}
+        del legacy["xcheck"]["fingerprint"]
+        spread = normalize_trace({"term": "t", "spread": [legacy]}, {})["spread"]
+        self.assertEqual([item["verified"] for item in spread if item.get("stage") == "author"], [False])
+
     def test_items_file_is_updated_in_place_without_a_new_key(self) -> None:
         # item 1: draft reads "items" when there is no "chosen" list
         path = self.root / "candidates.json"
