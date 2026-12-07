@@ -132,8 +132,8 @@ class SessionFileTests(unittest.TestCase):
         )
 
     def test_the_cwd_folder_name_is_the_url_encoded_realpath(self) -> None:
-        # Assumption to confirm on the Mac: quote(realpath, safe="")
-        self.assertEqual(policy.encode_cwd("/tmp/a b/c"), "%2Ftmp%2Fa%20b%2Fc")
+        # A path with no symlinks on any OS (/tmp is /private/tmp on macOS).
+        self.assertEqual(policy.encode_cwd("/no-such-root-xpr/a b/c"), "%2Fno-such-root-xpr%2Fa%20b%2Fc")
 
     def test_a_session_under_the_probe_folder_is_judged(self) -> None:
         _history(self.root, self.project, "sess-1", _session("run_terminal_command", SHELL_DENIED))
