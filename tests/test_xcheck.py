@@ -1,3 +1,4 @@
+import http.client
 import json
 import os
 import unittest
@@ -426,3 +427,41 @@ class ReaderTests(unittest.TestCase):
         post, reason = read_post("1001", bad_everywhere)
         self.assertIsNone(post)
         self.assertIn("fxtwitter", reason)
+
+
+class ReaderGapTests(unittest.TestCase):
+    def test_a_reply_without_an_id_is_not_adopted(self) -> None:
+        # review 3 item 8
+        no_id_fx = json.dumps({"tweet": {"text": "hello", "author": {"screen_name": "ada"}, "likes": 5, "created_timestamp": 1796454720}})
+        no_id_syn = json.dumps({"favorite_count": 6, "created_at": "2026-12-05T04:32:32.000Z", "text": "hello", "user": {"screen_name": "ada"}})
+
+        def get(url: str) -> tuple[int, str]:
+            return (200, no_id_fx) if "fxtwitter" in url else (200, _syn_body("1001"))
+
+        post, _ = read_post("1001", get)
+        self.assertEqual(post.source, "syndication")
+
+        post, reason = read_post("1001", lambda url: (200, no_id_fx if "fxtwitter" in url else no_id_syn))
+        self.assertIsNone(post)
+        self.assertIn("no post id", reason)
+
+    def test_an_http_client_error_fails_only_that_reader(self) -> None:
+        # review 3 item 9: IncompleteRead, RemoteDisconnected and BadStatusLine are HTTPException
+        for error in (http.client.IncompleteRead(b"par"), http.client.RemoteDisconnected("closed"), http.client.BadStatusLine("x")):
+            with self.subTest(error=type(error).__name__):
+
+                def get(url: str) -> tuple[int, str]:
+                    if "fxtwitter" in url:
+                        raise error
+                    return 200, _syn_body("1001")
+
+                post, _ = read_post("1001", get)
+                self.assertEqual(post.source, "syndication")
+
+        def always(url: str) -> tuple[int, str]:
+            raise http.client.IncompleteRead(b"")
+
+        post, reason = read_post("1001", always)
+        self.assertIsNone(post)
+        self.assertIn("fxtwitter", reason)
+        self.assertIn("syndication", reason)

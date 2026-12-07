@@ -11,6 +11,7 @@ Readers, tried in order:
 import email.utils
 import hashlib
 import html
+import http.client
 import json
 import os
 import re
@@ -136,7 +137,7 @@ def read_post(status_id: str, get: Getter) -> tuple[XPost | None, str]:
         url = url_of(status_id)
         try:
             status, body = get(url)
-        except (urllib.error.URLError, OSError) as exc:
+        except (urllib.error.URLError, http.client.HTTPException, OSError) as exc:
             reasons.append(f"{url}: {exc}")
             continue
         try:
@@ -145,7 +146,10 @@ def read_post(status_id: str, get: Getter) -> tuple[XPost | None, str]:
             # A malformed reply fails this reader only; JSONDecodeError is a ValueError.
             reasons.append(f"{url}: unreadable reply ({type(exc).__name__}: {exc})")
             continue
-        if post is not None and post.status_id and post.status_id != status_id:
+        if post is not None and not post.status_id:
+            reasons.append(f"{url}: reply has no post id")
+            continue
+        if post is not None and post.status_id != status_id:
             reasons.append(f"{url}: reply is for post {post.status_id}, not {status_id}")
             continue
         if post is not None:
