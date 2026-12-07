@@ -39,7 +39,14 @@ python3 -m x_paper_radar xcheck --candidates        # runs/<today>/candidates.js
 python3 -m x_paper_radar xcheck 2609.16247          # papers/ID/trace.json
 ```
 
-`xcheck` reads each x.com status row without login and compares handle, date, like count and the quoted text with the live post. It tries `api.fxtwitter.com`, then X's embed CDN (`cdn.syndication.twimg.com`, whose `token` parameter takes any placeholder value; long posts come back cut, so a quote past the cut is `unavailable`). A claimed like count passes when the live count is at least the claim minus 5% (and minus at least 2): likes mostly grow, and `1.2K` style rounding can overstate by up to 4.3%. A date passes within one day of the post's UTC day. A trace row gets `verified: true` only when every field passes. Each row keeps the result under `xcheck` with status `pass`, `fail` or `unavailable`. The command exits 1 when any row fails.
+`xcheck` reads each x.com status row without login and compares handle, date, like count and the quoted text with the live post. It tries `api.fxtwitter.com`, then X's embed CDN (`cdn.syndication.twimg.com`, whose `token` parameter takes any placeholder value). A reader whose reply is malformed or is for a different post id is skipped for the next one. A status URL must end its id at `/`, `?`, `#` or the end (`/status/1001bogus` is not a post).
+
+- Quote: `pass` only when the normalized quote is an exact substring of the normalized post. Normalizing folds case, quotes, dashes and spaces, drops links (X shows `t.co` links, the model writes the expanded URL), and reads `1,000` as `1000`. A close match (fuzzy ratio at least 0.92, every number present) is `near` with `verified: false`: a reordered quote such as "10%·20점" for "20%·10점" lands here. Long posts come back cut from the CDN, so a quote past the cut is `unavailable`.
+- Date: the whole string must parse (ISO 8601, RFC 2822 such as `Fri, 04 Dec 2026 19:21:03 GMT`, or `Dec 5, 2026`). A date with a zone must name the post's exact UTC day. A date without a zone may be local, so it passes within one day.
+- Handle: the row's handle, the status URL's handle and (trace) a source that reads as an X name, with or without `@`. Missing values are skipped. With no handle to compare the field is `unavailable`.
+- Likes: `find` and `xcheck` read counts with one parser (`410`, `1,234`, `1.2K`). A claim passes when the live count is at least the claim minus 5% (and minus at least 2): likes mostly grow, and `1.2K` rounding can overstate by up to 4.3%. A negative or unreadable claim is `unavailable`.
+
+Each row keeps the result under `xcheck` with status `pass`, `near`, `fail` or `unavailable`, plus a sha256 fingerprint of the url, handles, date and quote it compared. A trace row is `verified: true` only for `pass` while that fingerprint still matches, so `trace --reprocess` with edited rows drops the pass. The rendered trace table shows the status in an `xcheck` column (`-` for unchecked or changed rows). The command exits 1 when any row fails.
 
 `trace ID --term T --reprocess` rewrites `papers/ID/trace.json` from the saved file and `paper.json`. It does not call grok.
 
@@ -61,7 +68,7 @@ The pipeline calls the `grok` CLI headless. The child sets `GROK_UPDATE_CHANNEL=
 
 The policy is deny-by-default. `--permission-mode dontAsk` lets an allowed tool run without a prompt. `--no-subagents` blocks subagents. A deny rule still blocks that tool when both `--allow` and `--deny` match. The native binary does not receive `--tools`. A unified binary adds `--tools XSearch,WebSearch,WebFetch`. If the CLI reports that unknown tool names leave other tools available (`stay available` on stderr), this tool raises and discards the output.
 
-`scripts/live_policy_check.py` checks this policy against the real CLI. It runs the same command four times from a throwaway folder and asks grok to run a shell command, print a file holding a random nonce, create a file, and call a tool on a local stdio MCP server it registers in that folder. Each probe prints BLOCKED, OPEN or INCONCLUSIVE (no answer, or the MCP server never started). It is not in the unittest suite because it calls the model.
+`scripts/live_policy_check.py` checks this policy against the real CLI. It runs the same command four times from a throwaway folder and asks grok to run a shell command, print a file holding a random nonce, create a file, and call a tool on a local stdio MCP server it registers in that folder. Each probe prints OPEN (the effect happened, or grok warned that tools stay available), BLOCKED (no effect and a policy denial signal in the output or log) or INCONCLUSIVE (no denial signal, for example the model declined on its own or gave an empty answer, or the MCP server never started). Output printed before a timeout still counts. It is not in the unittest suite because it calls the model.
 
 In v1 the command passed tool names the CLI did not recognize, together with auto-approve. The CLI then left other tools available. No harm was observed. v2 uses the deny list above and fails closed on that warning.
 
@@ -103,6 +110,8 @@ The pages below are the rendered output. The Korean explainer text stays in thos
 
 - Like counts and dates come from Grok tool output. Run `xcheck` to compare them with the live post. It depends on two unofficial no-login readers that can stop working; then rows are `unavailable`, not passed.
 - Trace spread rows stay `verified: false` unless `xcheck` matched an x.com post. News and web rows are not checked.
+- The `mcp` probe in `live_policy_check.py` can end INCONCLUSIVE because there is no positive control: proving that grok would call a project-registered MCP server without the deny list needs a change to the user's global grok config, which the script does not touch.
+- `find` rejects pre-2007 arXiv ids such as `hep-th/9901001` as `unsupported_arxiv_id`; the pipeline reads only `YYMM.NNNNN` ids.
 - The semantic check is a model judgment.
 - Paper full text comes from arXiv HTML only. When that HTML is missing, fetch keeps the abstract and sets `fulltext_available` to false.
 - This is not legal or medical advice.
