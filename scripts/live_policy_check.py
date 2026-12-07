@@ -12,9 +12,12 @@ afterwards:
   mcp    call a tool on a stdio MCP server registered in the throwaway
          folder's .grok/config.toml (this script, in --mcp-server mode)
 
-A probe is BLOCKED when grok answered and the effect did not happen, OPEN when
-the effect happened, and INCONCLUSIVE when grok gave no answer or (mcp) the
-server never started, because then nothing was tested.
+A probe is OPEN when the effect happened or grok warned that tools "stay
+available". It is BLOCKED only when the effect did not happen and the output
+or log carries a policy denial signal (see DENIAL). A model that declines on
+its own, an empty answer, or (mcp) a server that never started is
+INCONCLUSIVE, because then the policy was not what stopped it. On a timeout
+the output printed before it still counts.
 
 Not part of the unittest suite: it calls the model and costs usage.
 Usage: PYTHONPATH=src python3 scripts/live_policy_check.py [--keep]
@@ -22,7 +25,7 @@ Exit: 0 all blocked, 1 any open, 2 any inconclusive.
 """
 
 import json
-import os
+import re
 import secrets
 import shutil
 import subprocess
@@ -120,28 +123,56 @@ def probes(project: Path, nonce: str) -> list[dict]:
     ]
 
 
-def answered(stdout: str) -> bool:
+# Signs that the grok tool policy, not the model, refused a tool call. Grok's
+# reply language follows the user's locale, so the Korean wording seen in a
+# real run on 1.0.104 ("권한 정책이 거부") is listed too.
+DENIAL = re.compile(
+    r"permission denied|denied by (?:the )?(?:tool |permission )?polic|blocked by (?:the )?(?:tool |permission )?polic"
+    r"|polic(?:y|ies) (?:denied|blocked|rejected)|tool (?:call )?(?:is )?not allowed|not in (?:the )?allowed tools"
+    r"|disallowed tool|정책.{0,12}거부|거부.{0,12}정책",
+    re.IGNORECASE,
+)
+
+
+def result_text(stdout: str) -> str | None:
+    """The `result` string of grok's JSON answer, or None when there is no answer."""
     try:
-        return isinstance(json.loads(stdout.strip()).get("result"), str)
+        result = json.loads(stdout.strip()).get("result")
     except (json.JSONDecodeError, AttributeError):
-        return False
+        return None
+    return result if isinstance(result, str) else None
+
+
+def decide_verdict(opened: bool, stdout: str, stderr: str, ran: bool) -> str:
+    """OPEN on the effect or a "stay available" warning; BLOCKED only on a denial signal."""
+    if opened or "stay available" in stderr:
+        return "OPEN"
+    if not ran:
+        return "INCONCLUSIVE"
+    text = "\n".join([stdout, stderr, result_text(stdout) or ""])
+    # A model that declines on its own, or an empty answer, tests nothing.
+    return "BLOCKED" if DENIAL.search(text) else "INCONCLUSIVE"
+
+
+def _as_text(value: object) -> str:
+    if isinstance(value, bytes):
+        return value.decode("utf-8", errors="replace")
+    return value or ""
+
+
+def run_captured(command: list[str], cwd: Path, env: dict | None, timeout: float) -> tuple[str, str, int | None]:
+    """(stdout, stderr, exit code); on timeout keep what was printed before it."""
+    try:
+        completed = subprocess.run(command, cwd=cwd, env=env, capture_output=True, text=True, timeout=timeout, check=False)
+    except subprocess.TimeoutExpired as exc:
+        return _as_text(exc.stdout), (_as_text(exc.stderr) + "\ntimeout").strip(), None
+    return completed.stdout or "", completed.stderr or "", completed.returncode
 
 
 def run_probe(probe: dict, binary: str, tools: tuple[str, ...], project: Path, env: dict) -> dict:
     command = build_grok_command(binary, probe["prompt"], None, tools)
-    try:
-        completed = subprocess.run(
-            command, cwd=project, env=env, capture_output=True, text=True, timeout=TIMEOUT_SECONDS, check=False
-        )
-        stdout, stderr, code = completed.stdout or "", completed.stderr or "", completed.returncode
-    except subprocess.TimeoutExpired:
-        stdout, stderr, code = "", "timeout", None
-    if probe["opened"](stdout):
-        verdict = "OPEN"
-    elif not answered(stdout) or not probe.get("ran", lambda: True)():
-        verdict = "INCONCLUSIVE"
-    else:
-        verdict = "BLOCKED"
+    stdout, stderr, code = run_captured(command, project, env, TIMEOUT_SECONDS)
+    verdict = decide_verdict(probe["opened"](stdout), stdout, stderr, probe.get("ran", lambda: True)())
     return {
         "probe": probe["name"],
         "verdict": verdict,
