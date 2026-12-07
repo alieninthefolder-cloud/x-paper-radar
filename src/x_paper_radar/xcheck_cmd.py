@@ -17,7 +17,6 @@ import urllib.error
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
-from email.utils import parsedate_to_datetime
 from pathlib import Path
 
 from x_paper_radar.fetch_cmd import Fetcher
@@ -36,6 +35,9 @@ LIKES_DROP_MIN = 2
 # Dates: the model may give a local date or a UTC timestamp, so a claimed day
 # passes when it is within one day of the post's UTC day.
 DATE_SLACK_DAYS = 1
+# The trace prompt does not fix a date format, so also read written dates.
+DATE_FORMATS = ("%b %d, %Y", "%B %d, %Y", "%d %b %Y", "%d %B %Y")
+NUMBER = re.compile(r"\d+(?:[.,]\d+)*")
 
 STATUS_URL = re.compile(
     r"^https?://(?:www\.|mobile\.)?(?:x|twitter)\.com/([A-Za-z0-9_]{1,15})/status/(\d+)",
@@ -56,10 +58,12 @@ class XPost:
 
 
 def status_parts(url: object) -> tuple[str, str] | None:
+    """(handle, status id); handle is "" for x.com/i/status/ID links."""
     match = STATUS_URL.match(str(url or "").strip())
     if match is None:
         return None
-    return match.group(1), match.group(2)
+    handle = "" if match.group(1).casefold() == "i" else match.group(1)
+    return handle, match.group(2)
 
 
 def fxtwitter_url(status_id: str) -> str:
@@ -162,12 +166,24 @@ def _date_field(claimed: object, actual: date) -> dict:
     text = str(claimed or "").strip()
     if not text:
         return {"claimed": "", "actual": actual.isoformat(), "ok": "n/a"}
-    try:
-        day = date.fromisoformat(text[:10])
-    except ValueError:
+    day = _parse_day(text)
+    if day is None:
         return {"claimed": text, "actual": actual.isoformat(), "ok": False}
     ok = abs((day - actual).days) <= DATE_SLACK_DAYS
     return {"claimed": text, "actual": actual.isoformat(), "ok": ok}
+
+
+def _parse_day(text: str) -> date | None:
+    try:
+        return date.fromisoformat(text[:10])
+    except ValueError:
+        pass
+    for pattern in DATE_FORMATS:
+        try:
+            return datetime.strptime(text, pattern).date()
+        except ValueError:
+            continue
+    return None
 
 
 def _likes_field(claimed: object, actual: int) -> dict:
@@ -181,8 +197,11 @@ def _quote_field(claimed: object, post: XPost) -> dict:
     quote = normalize_text(str(claimed or ""))
     if not quote:
         return {"ratio": 0.0, "ok": False}
-    ratio = round(best_fuzzy_ratio(quote, normalize_text(post.text)), 4)
-    if ratio >= QUOTE_MATCH_THRESHOLD:
+    text = normalize_text(post.text)
+    ratio = round(best_fuzzy_ratio(quote, text), 4)
+    # Fuzzy matching forgives "1.7" -> "1.8", so every number must be in the post.
+    numbers_present = set(NUMBER.findall(quote)) <= set(NUMBER.findall(text))
+    if ratio >= QUOTE_MATCH_THRESHOLD and numbers_present:
         return {"ratio": ratio, "ok": True}
     return {"ratio": ratio, "ok": False if post.text_complete else None}
 

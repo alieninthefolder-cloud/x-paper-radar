@@ -123,6 +123,29 @@ class XcheckTests(RootCase):
         reprocessed = normalize_trace({"term": "cost", "spread": spread}, {})
         self.assertEqual([item["verified"] for item in reprocessed["spread"]], [True, False, False])
 
+    def test_an_i_status_url_does_not_claim_the_handle_i(self) -> None:
+        _, rows = self._check_candidates([_candidate("1001", "ada", post_url="https://x.com/i/status/1001")])
+        self.assertEqual(self._statuses(rows), ["pass"])
+
+    def test_a_changed_number_fails_even_when_the_wording_is_close(self) -> None:
+        _, rows = self._check_candidates(
+            [
+                _candidate("1001", "ada", post_claim="We cut agent cost by 72.7% and raised scores by 7.1 points."),
+                _candidate("1001", "ada", post_claim="raised scores by 1.8 points"),
+            ]
+        )
+        self.assertEqual(self._statuses(rows), ["fail", "fail"])
+
+    def test_common_written_dates_are_read(self) -> None:
+        _, rows = self._check_candidates(
+            [
+                _candidate("1001", "ada", posted_at="Dec 5, 2026"),
+                _candidate("1001", "ada", posted_at="5 December 2026"),
+                _candidate("1001", "ada", posted_at="Nov 5, 2026"),
+            ]
+        )
+        self.assertEqual(self._statuses(rows), ["pass", "pass", "fail"])
+
     def test_needs_exactly_one_target(self) -> None:
         self.assertEqual(main(["xcheck"]), 1)
         self.assertEqual(main(["xcheck", "2401.00001", "--candidates"]), 1)

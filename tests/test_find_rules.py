@@ -110,6 +110,7 @@ class LinkTests(unittest.TestCase):
             "https://export.arxiv.org/abs/2401.12345": "2401.12345",
             "https://arxiv.org:443/abs/2401.12345": "2401.12345",
             "https://alphaxiv.org/abs/2401.12345/": "2401.12345",
+            "https://www.alphaxiv.org/overview/2401.12345": "2401.12345",
             "https://www.huggingface.co/papers/2401.12345": "2401.12345",
             "https://doi.org/10.1145/1234": "",
             "https://dx.doi.org/10.1145/1234": "",

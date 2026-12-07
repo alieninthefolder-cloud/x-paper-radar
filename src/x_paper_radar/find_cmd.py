@@ -17,7 +17,7 @@ _ARXIV_PATH = re.compile(
     re.IGNORECASE,
 )
 _ALPHAXIV_PATH = re.compile(
-    r"^/abs/(\d{4}\.\d{4,5}(?:v\d+)?)(?:\.pdf)?$",
+    r"^/(?:abs|overview)/(\d{4}\.\d{4,5}(?:v\d+)?)(?:\.pdf)?$",
     re.IGNORECASE,
 )
 _HF_PATH = re.compile(
