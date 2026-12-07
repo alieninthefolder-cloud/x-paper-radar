@@ -8,6 +8,7 @@ Readers, tried in order:
   about 276 characters, so a quote missing from that text is "unknown".
 """
 
+import email.utils
 import html
 import json
 import os
@@ -32,8 +33,9 @@ from x_paper_radar.paths import paper_dir, read_json, runs_dir, stored_candidate
 # and an undercount never lets a weak post through the like floor.
 LIKES_DROP_FRACTION = 0.05
 LIKES_DROP_MIN = 2
-# Dates: the model may give a local date or a UTC timestamp, so a claimed day
-# passes when it is within one day of the post's UTC day.
+# Dates: a claim with a zone (ISO offset, Z, RFC 2822 GMT/+0900) must name the
+# post's exact UTC day. A claim without a zone may be a local date, so it
+# passes within one day of the post's UTC day.
 DATE_SLACK_DAYS = 1
 # The trace prompt does not fix a date format, so also read written dates.
 DATE_FORMATS = ("%b %d, %Y", "%B %d, %Y", "%d %b %Y", "%d %B %Y")
@@ -176,24 +178,41 @@ def _date_field(claimed: object, actual: date) -> dict:
     text = str(claimed or "").strip()
     if not text:
         return {"claimed": "", "actual": actual.isoformat(), "ok": "n/a"}
-    day = _parse_day(text)
-    if day is None:
-        return {"claimed": text, "actual": actual.isoformat(), "ok": False}
-    ok = abs((day - actual).days) <= DATE_SLACK_DAYS
-    return {"claimed": text, "actual": actual.isoformat(), "ok": ok}
+    parsed = parse_claimed_date(text)
+    if parsed is None:
+        return {"claimed": text, "claimed_day": None, "actual": actual.isoformat(), "ok": False}
+    day, zoned = parsed
+    slack = 0 if zoned else DATE_SLACK_DAYS
+    ok = abs((day - actual).days) <= slack
+    return {"claimed": text, "claimed_day": day.isoformat(), "zoned": zoned, "actual": actual.isoformat(), "ok": ok}
 
 
-def _parse_day(text: str) -> date | None:
+def parse_claimed_date(text: str) -> tuple[date, bool] | None:
+    """(day, zoned): the UTC day when the string carries a zone, else its own day.
+
+    The whole string must parse: ISO 8601, RFC 2822 (the X API's
+    "Fri, 04 Dec 2026 19:21:03 GMT"), or a written date such as "Dec 5, 2026".
+    """
     try:
-        return date.fromisoformat(text[:10])
+        return _day_and_zone(datetime.fromisoformat(text))
     except ValueError:
+        pass
+    try:
+        return _day_and_zone(email.utils.parsedate_to_datetime(text))
+    except (TypeError, ValueError, IndexError):
         pass
     for pattern in DATE_FORMATS:
         try:
-            return datetime.strptime(text, pattern).date()
+            return datetime.strptime(text, pattern).date(), False
         except ValueError:
             continue
     return None
+
+
+def _day_and_zone(moment: datetime) -> tuple[date, bool]:
+    if moment.tzinfo is None:
+        return moment.date(), False
+    return moment.astimezone(timezone.utc).date(), True
 
 
 def _likes_field(claimed: object, actual: int) -> dict:

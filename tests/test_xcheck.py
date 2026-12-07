@@ -187,6 +187,36 @@ class XcheckTests(RootCase):
         )
         self.assertEqual(self._statuses(rows), ["pass", "pass", "pass", "fail"])
 
+    def test_rfc_2822_dates_parse(self) -> None:
+        # item 4: the posted_at format seen in the Mac run (post is 2026-12-05 07:12 UTC)
+        _, rows = self._check_candidates(
+            [
+                _candidate("1001", "ada", posted_at="Sat, 05 Dec 2026 07:12:00 GMT"),
+                _candidate("1001", "ada", posted_at="Fri, 04 Dec 2026 19:21:03 GMT"),
+            ]
+        )
+        self.assertEqual(self._statuses(rows), ["pass", "fail"])
+        self.assertEqual(rows[1]["xcheck"]["fields"]["date"]["claimed_day"], "2026-12-04")
+
+    def test_dates_with_a_zone_compare_the_exact_utc_day(self) -> None:
+        # item 6: slack of one day only for dates without a zone
+        _, rows = self._check_candidates(
+            [
+                _candidate("1001", "ada", posted_at="2026-12-06T01:00:00+09:00"),
+                _candidate("1001", "ada", posted_at="2026-12-06T10:00:00Z"),
+                _candidate("1001", "ada", posted_at="Sun, 06 Dec 2026 01:00:00 +0900"),
+                _candidate("1001", "ada", posted_at="Sat, 05 Dec 2026 04:21:03 +0900"),
+                _candidate("1001", "ada", posted_at="2026-12-06"),
+                _candidate("1001", "ada", posted_at="2026-12-06T10:00:00"),
+            ]
+        )
+        self.assertEqual(self._statuses(rows), ["pass", "fail", "pass", "fail", "pass", "pass"])
+
+    def test_the_whole_date_string_must_parse(self) -> None:
+        _, rows = self._check_candidates([_candidate("1001", "ada", posted_at="2026-12-05 sometime")])
+        self.assertEqual(self._statuses(rows), ["fail"])
+        self.assertIsNone(rows[0]["xcheck"]["fields"]["date"]["claimed_day"])
+
     def test_items_file_is_updated_in_place_without_a_new_key(self) -> None:
         # item 1: draft reads "items" when there is no "chosen" list
         path = self.root / "candidates.json"
