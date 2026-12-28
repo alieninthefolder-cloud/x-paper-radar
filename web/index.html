@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#efe6d6">
+  <title>논문 레이더</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <div class="shell">
+    <header class="top">
+      <p class="mark">x-paper-radar</p>
+      <h1>논문 레이더</h1>
+      <p class="lede">예시 해설과, 이 폴더에서 생성된 papers 결과를 검색하고 읽어 봅니다.</p>
+    </header>
+    <div class="layout">
+      <section class="list-wrap" aria-label="논문 목록">
+        <div class="tools">
+          <label class="field" for="q">검색
+            <input id="q" type="search" placeholder="제목, 요약, arXiv 번호, 저자" autocomplete="off" enterkeyhint="search">
+          </label>
+          <div>
+            <p class="field-label" id="source-label">출처</p>
+            <div class="seg" id="source-filter" role="group" aria-labelledby="source-label"></div>
+          </div>
+          <div>
+            <p class="field-label" id="kind-label">종류</p>
+            <div class="seg" id="kind-filter" role="group" aria-labelledby="kind-label"></div>
+          </div>
+          <label class="field" for="verdict">판정
+            <select id="verdict"></select>
+          </label>
+        </div>
+        <p id="count" class="count" aria-live="polite"></p>
+        <p id="status" class="status" hidden></p>
+        <p id="empty" class="empty" hidden></p>
+        <ul id="list" class="cards"></ul>
+      </section>
+      <article class="detail-pane" id="detail" aria-live="polite">
+        <p class="placeholder">목록에서 항목을 고르면 여기에 내용이 열립니다.</p>
+      </article>
+    </div>
+  </div>
+  <script src="/app.js"></script>
+</body>
+</html>
