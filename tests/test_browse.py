@@ -9,7 +9,14 @@ import urllib.request
 from contextlib import redirect_stdout
 from pathlib import Path
 
-from x_paper_radar.browse_cmd import catalog, load_item, make_server, run_browse, web_dir
+from x_paper_radar.browse_cmd import (
+    allowed_host,
+    catalog,
+    load_item,
+    make_server,
+    run_browse,
+    web_dir,
+)
 from x_paper_radar.cli import main
 
 from tests.support import RootCase
@@ -220,6 +227,47 @@ class ServerTests(RootCase):
             conn.request("GET", "/../README.md")
             response = conn.getresponse()
             self.assertEqual(response.status, 404)
+            response.read()
+            conn.close()
+        finally:
+            server.shutdown()
+            server.server_close()
+
+    def test_rejects_a_host_header_that_is_not_local(self) -> None:
+        self.assertTrue(allowed_host("127.0.0.1"))
+        self.assertTrue(allowed_host("localhost:8765"))
+        self.assertTrue(allowed_host("[::1]:8765"))
+        self.assertFalse(allowed_host("evil.example"))
+        self.assertFalse(allowed_host("127.0.0.1.evil.example"))
+        self.assertFalse(allowed_host("localhost:70000"))
+        self.assertFalse(allowed_host(""))
+        server = make_server(self.root, web_dir(), "127.0.0.1", 0)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            host, port = server.server_address
+            conn = http.client.HTTPConnection(host, port, timeout=5)
+            conn.request("GET", "/api/catalog", headers={"Host": "evil.example"})
+            response = conn.getresponse()
+            self.assertEqual(response.status, 403)
+            response.read()
+            conn.close()
+            conn = http.client.HTTPConnection(host, port, timeout=5)
+            conn.request("GET", "/api/catalog", headers={"Host": f"127.0.0.1:{port}"})
+            response = conn.getresponse()
+            self.assertEqual(response.status, 200)
+            response.read()
+            conn.close()
+            conn = http.client.HTTPConnection(host, port, timeout=5)
+            conn.request("GET", "/", headers={"Host": f"localhost:{port}"})
+            response = conn.getresponse()
+            self.assertEqual(response.status, 200)
+            response.read()
+            conn.close()
+            conn = http.client.HTTPConnection(host, port, timeout=5)
+            conn.request("GET", "/api/catalog", headers={"Host": "[::1]"})
+            response = conn.getresponse()
+            self.assertEqual(response.status, 200)
             response.read()
             conn.close()
         finally:

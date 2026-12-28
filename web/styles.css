@@ -229,17 +229,39 @@ blockquote.warn {
 
 .table-wrap { overflow-x: auto; margin: 0.5rem 0 0.8rem; }
 
-table { border-collapse: collapse; width: 100%; font-size: 0.92rem; }
+table {
+  border-collapse: collapse;
+  width: 100%;
+  min-width: 40rem;
+  font-size: 0.92rem;
+}
 
 th, td {
   border-bottom: 1px solid var(--line);
   text-align: left;
   vertical-align: top;
   padding: 0.45rem 0.5rem;
-  overflow-wrap: anywhere;
 }
 
-th { color: var(--muted); font-weight: 600; }
+th {
+  color: var(--muted);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+td {
+  overflow-wrap: break-word;
+  word-break: normal;
+}
+
+.nowrap { white-space: nowrap; }
+
+th:nth-child(1), td:nth-child(1) { min-width: 4rem; }
+th:nth-child(2), td:nth-child(2) { min-width: 7.5rem; }
+th:nth-child(3), td:nth-child(3) { min-width: 9rem; }
+th:nth-child(4), td:nth-child(4) { min-width: 6.5rem; }
+th:nth-child(5), td:nth-child(5) { min-width: 6.5rem; }
+th:nth-child(6), td:nth-child(6) { min-width: 4.5rem; }
 
 .section { margin-top: 0.4rem; }
 

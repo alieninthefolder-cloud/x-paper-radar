@@ -219,7 +219,12 @@ function openFromHash() {
 }
 
 function parseHash(hash) {
-  const raw = decodeURIComponent(hash.replace(/^#/, ""));
+  let raw;
+  try {
+    raw = decodeURIComponent(hash.replace(/^#/, ""));
+  } catch (error) {
+    return null;
+  }
   const slash = raw.indexOf("/");
   if (slash <= 0) return null;
   const source = raw.slice(0, slash);
@@ -597,7 +602,7 @@ function table(headers, rows) {
     headers.forEach((_, index) => {
       const cell = document.createElement("td");
       const value = row[index];
-      cell.textContent = value == null || value === "" ? "—" : String(value);
+      fillCell(cell, value == null || value === "" ? "—" : String(value));
       tr.appendChild(cell);
     });
     body.appendChild(tr);
@@ -663,6 +668,20 @@ function rawDetails(name, value) {
   pre.textContent = typeof value === "string" ? value : JSON.stringify(value, null, 2);
   details.append(summary, pre);
   return details;
+}
+
+function fillCell(cell, text) {
+  String(text).split(/(\d{4}-\d{2}-\d{2})/).forEach((part) => {
+    if (!part) return;
+    if (/^\d{4}-\d{2}-\d{2}$/.test(part)) {
+      const span = document.createElement("span");
+      span.className = "nowrap";
+      span.textContent = part;
+      cell.appendChild(span);
+    } else {
+      cell.appendChild(document.createTextNode(part));
+    }
+  });
 }
 
 function heading(text, level) {

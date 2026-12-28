@@ -31,6 +31,22 @@ _CONTENT_TYPES = {
 _SECTION_CHARS = 12000
 _CARD_CHARS = 500
 _LOCALHOSTS = {"127.0.0.1", "localhost"}
+_HOST_HEADER = re.compile(
+    r"^(?:127\.0\.0\.1|localhost|\[::1\])(?::([0-9]{1,5}))?$",
+    re.IGNORECASE,
+)
+
+
+def allowed_host(value: str) -> bool:
+    """True for a local Host header, with an optional port."""
+    match = _HOST_HEADER.fullmatch(value.strip())
+    if match is None:
+        return False
+    port = match.group(1)
+    if port is None:
+        return True
+    number = int(port)
+    return 1 <= number <= 65535
 
 
 def web_dir() -> Path:
@@ -84,6 +100,9 @@ def make_server(root: Path, web: Path, host: str, port: int) -> ThreadingHTTPSer
             return
 
         def _dispatch(self) -> None:
+            if not allowed_host(self.headers.get("Host", "")):
+                self._json(403, {"error": "forbidden host"})
+                return
             parsed = urlparse(self.path)
             if parsed.path == "/favicon.ico":
                 self._bytes(204, b"", "image/x-icon")
