@@ -1,6 +1,7 @@
 import argparse
 import sys
 
+from x_paper_radar.browse_cmd import run_browse
 from x_paper_radar.check_cmd import run_check
 from x_paper_radar.draft_cmd import DEFAULT_MAX_CHARS, run_draft
 from x_paper_radar.fetch_cmd import run_fetch
@@ -81,6 +82,11 @@ def main(argv: list[str] | None = None) -> int:
         help="check a candidates.json (default runs/<today>/candidates.json)",
     )
     xcheck.set_defaults(func=lambda args: run_xcheck(args.arxiv_id, args.candidates))
+
+    browse = sub.add_parser("browse", help="serve a local Korean page for examples and papers")
+    browse.add_argument("--host", default="127.0.0.1")
+    browse.add_argument("--port", type=int, default=8765)
+    browse.set_defaults(func=lambda args: run_browse(args.host, args.port))
 
     render = sub.add_parser("render", help="write index.md for a verified draft")
     render.add_argument("arxiv_id")

@@ -85,6 +85,16 @@ The pages below are the rendered output. The Korean explainer text stays in thos
 | Pain Axis | 2609.16247 | trace for `pain` | [index.md](examples/the-pain-axis-llms-represent-self-directed-harm-and-act-on/index.md) |
 | Cache engineering | 2610.28577 | v1 example | [index.md](examples/cache-engineering-for-agents/index.md) |
 
+## Local browser
+
+`browse` serves a Korean page on localhost. It reads `examples/` and `papers/` from the working directory (`RADAR_ROOT` overrides that). It does not download papers or call grok. The process listens only on `127.0.0.1`.
+
+```bash
+PYTHONPATH=src python3 -m x_paper_radar browse
+```
+
+Open http://127.0.0.1:8765 . Search matches the title, summary, arXiv id, and author line. Filters narrow the list by source (example page or generated `papers/`), kind (explainer, trace, or paper file), and verdict. Choose a row to read the page. A generated folder shows the draft, quote checks, semantic check, trace table, and paper sections from `paper.json`, `draft.json`, `verify.json`, and `trace.json`. New files appear on the next load.
+
 ## What the checks caught during development
 
 - A `1.53\times` LaTeX token caused a false FAIL. Quote normalisation now treats that token as `1.53×`.
